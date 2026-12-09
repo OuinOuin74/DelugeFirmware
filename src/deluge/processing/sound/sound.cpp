@@ -58,6 +58,9 @@
 #include <math.h>
 #include <new>
 #include <string.h>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 namespace params = deluge::modulation::params;
 
@@ -2244,7 +2247,7 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, StereoSample* outp
 
 	// Render each voice into a local buffer here
 	bool renderingInStereo = renderingVoicesInStereo(modelStackWithSoundFlags);
-	static int32_t soundBuffer[SSI_TX_BUFFER_NUM_SAMPLES * 2];
+	alignas(CACHE_LINE_SIZE) static int32_t soundBuffer[SSI_TX_BUFFER_NUM_SAMPLES * 2];
 	memset(soundBuffer, 0, (numSamples * sizeof(int32_t)) << renderingInStereo);
 
 	if (numVoicesAssigned) {
@@ -2310,18 +2313,54 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, StereoSample* outp
 			bool doPanning;
 			doPanning = (AudioEngine::renderInStereo && shouldDoPanning(pan, &amplitudeL, &amplitudeR));
 			if (doPanning) {
+#if defined(__ARM_NEON)
+				const int32x4_t vAmpL = vdupq_n_s32(amplitudeL);
+				const int32x4_t vAmpR = vdupq_n_s32(amplitudeR);
+				int32_t i = numSamples;
+				while (i >= 4) {
+					i -= 4;
+					int32x4_t mono = vld1q_s32(&soundBuffer[i]);
+					int32x4_t left = vshlq_n_s32(vqdmulhq_s32(mono, vAmpL), 1);
+					int32x4_t right = vshlq_n_s32(vqdmulhq_s32(mono, vAmpR), 1);
+					int32x4x2_t stereo = vzipq_s32(left, right);
+					vst1q_s32(&soundBuffer[(i << 1) + 4], stereo.val[1]);
+					vst1q_s32(&soundBuffer[(i << 1)], stereo.val[0]);
+				}
+				while (--i >= 0) {
+					int32_t sampleValue = soundBuffer[i];
+					soundBuffer[(i << 1)] = multiply_32x32_rshift32(sampleValue, amplitudeL) << 2;
+					soundBuffer[(i << 1) + 1] = multiply_32x32_rshift32(sampleValue, amplitudeR) << 2;
+				}
+#else
 				for (int32_t i = numSamples - 1; i >= 0; i--) {
 					int32_t sampleValue = soundBuffer[i];
 					soundBuffer[(i << 1)] = multiply_32x32_rshift32(sampleValue, amplitudeL) << 2;
 					soundBuffer[(i << 1) + 1] = multiply_32x32_rshift32(sampleValue, amplitudeR) << 2;
 				}
+#endif
 			}
 			else {
+#if defined(__ARM_NEON)
+				int32_t i = numSamples;
+				while (i >= 4) {
+					i -= 4;
+					int32x4_t mono = vld1q_s32(&soundBuffer[i]);
+					int32x4x2_t stereo = vzipq_s32(mono, mono);
+					vst1q_s32(&soundBuffer[(i << 1) + 4], stereo.val[1]);
+					vst1q_s32(&soundBuffer[(i << 1)], stereo.val[0]);
+				}
+				while (--i >= 0) {
+					int32_t sampleValue = soundBuffer[i];
+					soundBuffer[(i << 1)] = sampleValue;
+					soundBuffer[(i << 1) + 1] = sampleValue;
+				}
+#else
 				for (int32_t i = numSamples - 1; i >= 0; i--) {
 					int32_t sampleValue = soundBuffer[i];
 					soundBuffer[(i << 1)] = sampleValue;
 					soundBuffer[(i << 1) + 1] = sampleValue;
 				}
+#endif
 			}
 		}
 
@@ -2339,6 +2378,18 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, StereoSample* outp
 				if (doPanning) {
 					int32_t* thisSample = soundBuffer;
 					int32_t* endSamples = thisSample + (numSamples << 1);
+#if defined(__ARM_NEON)
+					const int32x4_t vAmpLR = {amplitudeL, amplitudeR, amplitudeL, amplitudeR};
+					while (thisSample + 4 <= endSamples) {
+						int32x4_t samples = vld1q_s32(thisSample);
+						vst1q_s32(thisSample, vshlq_n_s32(vqdmulhq_s32(samples, vAmpLR), 1));
+						thisSample += 4;
+					}
+					if (thisSample < endSamples) {
+						thisSample[0] = multiply_32x32_rshift32(thisSample[0], amplitudeL) << 2;
+						thisSample[1] = multiply_32x32_rshift32(thisSample[1], amplitudeR) << 2;
+					}
+#else
 					do {
 						*thisSample = multiply_32x32_rshift32(*thisSample, amplitudeL) << 2;
 						thisSample++;
@@ -2346,6 +2397,7 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, StereoSample* outp
 						*thisSample = multiply_32x32_rshift32(*thisSample, amplitudeR) << 2;
 						thisSample++;
 					} while (thisSample != endSamples);
+#endif
 				}
 			}
 		}

@@ -748,49 +748,61 @@ readCachedWindow:
 			FREEZE_WITH_ERROR("E156");
 		}
 
-		// Ok, now we know how many samples we can read from the cache right now. Do it.
-		// Note: I tried putting this loop in another function, but it just wasn't quite as fast, even with it set to
-		// inline.
+		// Ok, now we know how many samples we can read from the cache right now.
+		// Hoist channel layout branches outside the tight per-sample loop.
 		int32_t const* const oscBufferEndNow =
 		    outputBufferWritePos + numSamplesThisCacheRead * numChannelsInOutputBuffer;
 
-		while (true) {
-
-			int32_t existingValueL = *outputBufferWritePos;
-
-			readPos = (int32_t*)((char*)readPos + kCacheByteDepth);
-
-			if (sampleSourceNumChannels == 2) {
-				sampleRead[1] = *readPos;
+		if (sampleSourceNumChannels == 1) {
+			while (true) {
+				int32_t existingValueL = *outputBufferWritePos;
 				readPos = (int32_t*)((char*)readPos + kCacheByteDepth);
-
-				// If condensing to mono, do that now
-				if (numChannelsInOutputBuffer == 1) {
-					sampleRead[0] = ((sampleRead[0] >> 1) + (sampleRead[1] >> 1));
-				}
-			}
-
-			amplitude += amplitudeIncrement;
-
-			// Mono / left channel (or stereo condensed to mono)
-			*outputBufferWritePos = multiply_accumulate_32x32_rshift32_rounded(existingValueL, sampleRead[0],
-			                                                                   amplitude); // Yup, accumulate is faster
-			outputBufferWritePos++;
-
-			// Right channel. Surprisingly, putting this as an "else" inside the above "numChannels == 2" was slightly
-			// slower
-			if (numChannelsInOutputBuffer == 2) {
-				int32_t existingValueR = *outputBufferWritePos;
+				amplitude += amplitudeIncrement;
 				*outputBufferWritePos =
-				    multiply_accumulate_32x32_rshift32_rounded(existingValueR, sampleRead[1], amplitude);
+				    multiply_accumulate_32x32_rshift32_rounded(existingValueL, sampleRead[0], amplitude);
 				outputBufferWritePos++;
+				if (outputBufferWritePos == oscBufferEndNow) {
+					break;
+				}
+				sampleRead[0] = *readPos;
 			}
-
-			if (outputBufferWritePos == oscBufferEndNow) {
-				break;
+		}
+		else if (numChannelsInOutputBuffer == 2) {
+			while (true) {
+				int32_t existingValueL = outputBufferWritePos[0];
+				int32_t existingValueR = outputBufferWritePos[1];
+				readPos = (int32_t*)((char*)readPos + kCacheByteDepth);
+				int32_t sampleR = *readPos;
+				readPos = (int32_t*)((char*)readPos + kCacheByteDepth);
+				amplitude += amplitudeIncrement;
+				outputBufferWritePos[0] =
+				    multiply_accumulate_32x32_rshift32_rounded(existingValueL, sampleRead[0], amplitude);
+				outputBufferWritePos[1] =
+				    multiply_accumulate_32x32_rshift32_rounded(existingValueR, sampleR, amplitude);
+				outputBufferWritePos += 2;
+				if (outputBufferWritePos == oscBufferEndNow) {
+					break;
+				}
+				sampleRead[0] = *readPos;
 			}
-
-			sampleRead[0] = *readPos;
+		}
+		else {
+			// Stereo cached source condensed to mono output
+			while (true) {
+				int32_t existingValueL = *outputBufferWritePos;
+				readPos = (int32_t*)((char*)readPos + kCacheByteDepth);
+				int32_t sampleR = *readPos;
+				readPos = (int32_t*)((char*)readPos + kCacheByteDepth);
+				int32_t condensed = (sampleRead[0] >> 1) + (sampleR >> 1);
+				amplitude += amplitudeIncrement;
+				*outputBufferWritePos =
+				    multiply_accumulate_32x32_rshift32_rounded(existingValueL, condensed, amplitude);
+				outputBufferWritePos++;
+				if (outputBufferWritePos == oscBufferEndNow) {
+					break;
+				}
+				sampleRead[0] = *readPos;
+			}
 		}
 
 		cacheBytePos += numSamplesThisCacheRead * kCacheByteDepth * sampleSourceNumChannels;

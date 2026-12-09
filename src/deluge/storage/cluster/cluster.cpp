@@ -23,6 +23,9 @@
 #include "storage/audio/audio_file_manager.h"
 #include "util/misc.h"
 #include <string.h>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 Cluster::Cluster() {
 	sample = NULL;
@@ -125,16 +128,90 @@ void Cluster::convertDataIfNecessary() {
 				endPos = (int32_t*)&data[audioFileManager.clusterSize - 3];
 			}
 
-			// uint16_t startTime = MTU2.TCNT_0;
+			// Hoist rawDataFormat outside the loop and chunk by 256 words (1 KB)
+			// so AudioEngine::routine() is checked once per chunk instead of per word,
+			// with NEON vectorization for float, uint8, and AIFF byte-swap formats.
+			const uint8_t fmt = sample->rawDataFormat;
+			while (pos < endPos) {
+				int32_t* chunkEnd = pos + 256;
+				if (chunkEnd > endPos) {
+					chunkEnd = endPos;
+				}
 
-			for (; pos < endPos; pos++) {
+				switch (fmt) {
+				case RAW_DATA_FLOAT: {
+#if defined(__ARM_NEON)
+					const float32x4_t vMin = vdupq_n_f32(-1.0f);
+					const float32x4_t vMax = vdupq_n_f32(1.0f);
+					while (pos + 4 <= chunkEnd) {
+						float32x4_t f = vld1q_f32((const float*)pos);
+						f = vminq_f32(vmaxq_f32(f, vMin), vMax);
+						vst1q_s32(pos, vcvtq_n_s32_f32(f, 31));
+						pos += 4;
+					}
+#endif
+					while (pos < chunkEnd) {
+						convertFloatToIntAtMemoryLocation((uint32_t*)pos);
+						pos++;
+					}
+					break;
+				}
 
-				if (!((uint32_t)pos & 0b1111111100)) {
+				case RAW_DATA_ENDIANNESS_WRONG_32: {
+#if defined(__ARM_NEON)
+					while (pos + 4 <= chunkEnd) {
+						uint8x16_t v = vld1q_u8((const uint8_t*)pos);
+						vst1q_u8((uint8_t*)pos, vrev32q_u8(v));
+						pos += 4;
+					}
+#endif
+					while (pos < chunkEnd) {
+						*pos = swapEndianness32(*pos);
+						pos++;
+					}
+					break;
+				}
+
+				case RAW_DATA_ENDIANNESS_WRONG_16: {
+#if defined(__ARM_NEON)
+					while (pos + 4 <= chunkEnd) {
+						uint8x16_t v = vld1q_u8((const uint8_t*)pos);
+						vst1q_u8((uint8_t*)pos, vrev16q_u8(v));
+						pos += 4;
+					}
+#endif
+					while (pos < chunkEnd) {
+						*pos = swapEndianness2x16(*pos);
+						pos++;
+					}
+					break;
+				}
+
+				case RAW_DATA_UNSIGNED_8: {
+#if defined(__ARM_NEON)
+					const uint8x16_t vXor = vdupq_n_u8(0x80);
+					while (pos + 4 <= chunkEnd) {
+						uint8x16_t v = vld1q_u8((const uint8_t*)pos);
+						vst1q_u8((uint8_t*)pos, veorq_u8(v, vXor));
+						pos += 4;
+					}
+#endif
+					while (pos < chunkEnd) {
+						*pos ^= 0x80808080;
+						pos++;
+					}
+					break;
+				}
+
+				default:
+					pos = chunkEnd;
+					break;
+				}
+
+				if (pos < endPos) {
 					AudioEngine::logAction("from convert-data");
 					AudioEngine::routine(); // ----------------------------------------------------
 				}
-
-				sample->convertOneData(pos);
 			}
 
 			/*

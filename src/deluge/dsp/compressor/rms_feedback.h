@@ -38,6 +38,9 @@ public:
 
 	/// Reset the state of the compressor so no gain reduction is applied at the start of the next render window.
 	void reset() {
+		if (!onLastTime) {
+			return;
+		}
 		state = 0;
 		er = 0;
 		mean = 0;
@@ -111,6 +114,9 @@ public:
 	///
 	/// 0 corresponds to a threshold of 0.2, 2^31 corresponds to a theshold of 1.
 	constexpr void setThreshold(q31_t t) {
+		if (t == thresholdKnobPos) {
+			return;
+		}
 		thresholdKnobPos = t;
 		threshold = 1 - 0.8f * (float(thresholdKnobPos) / ONE_Q31f);
 	}

@@ -1544,26 +1544,93 @@ skipUnisonPart: {}
 				StereoSample* __restrict__ outputSample = (StereoSample*)soundBuffer;
 				int32_t overallOscAmplitudeNow = overallOscAmplitudeLastTime;
 
-				do {
-					int32_t outputSampleL = *(oscBufferPos++);
-					int32_t outputSampleR = *(oscBufferPos++);
-
-					overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
-					if (synthMode != SynthMode::FM) {
-						outputSampleL = multiply_32x32_rshift32_rounded(outputSampleL, overallOscAmplitudeNow) << 1;
-						outputSampleR = multiply_32x32_rshift32_rounded(outputSampleR, overallOscAmplitudeNow) << 1;
-					}
-
-					// Write to the output buffer, panning or not
+				if (synthMode != SynthMode::FM) {
 					if (doPanning) {
-						outputSample->addPannedStereo(outputSampleL, outputSampleR, amplitudeL, amplitudeR);
+#if defined(__ARM_NEON)
+						const int32x4_t vPan = {amplitudeL, amplitudeR, amplitudeL, amplitudeR};
+						int32x4_t vAmp = {overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement * 2,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement * 2};
+						const int32x4_t vAmpStep = vdupq_n_s32(overallOscillatorAmplitudeIncrement * 2);
+						while (oscBufferPos + 4 <= oscBufferEnd) {
+							int32x4_t s = vqrdmulhq_s32(vld1q_s32(oscBufferPos), vAmp);
+							int32x4_t panned = vshlq_n_s32(vqdmulhq_s32(s, vPan), 1);
+							vst1q_s32(&outputSample->l, vaddq_s32(vld1q_s32(&outputSample->l), panned));
+							vAmp = vaddq_s32(vAmp, vAmpStep);
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement * 2;
+							oscBufferPos += 4;
+							outputSample += 2;
+						}
+#endif
+						while (oscBufferPos != oscBufferEnd) {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							int32_t outL = multiply_32x32_rshift32_rounded(oscBufferPos[0], overallOscAmplitudeNow) << 1;
+							int32_t outR = multiply_32x32_rshift32_rounded(oscBufferPos[1], overallOscAmplitudeNow) << 1;
+							outputSample->addPannedStereo(outL, outR, amplitudeL, amplitudeR);
+							oscBufferPos += 2;
+							outputSample++;
+						}
 					}
 					else {
-						outputSample->addStereo(outputSampleL, outputSampleR);
+#if defined(__ARM_NEON)
+						int32x4_t vAmp = {overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement * 2,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement * 2};
+						const int32x4_t vAmpStep = vdupq_n_s32(overallOscillatorAmplitudeIncrement * 2);
+						while (oscBufferPos + 4 <= oscBufferEnd) {
+							int32x4_t s = vqrdmulhq_s32(vld1q_s32(oscBufferPos), vAmp);
+							vst1q_s32(&outputSample->l, vaddq_s32(vld1q_s32(&outputSample->l), s));
+							vAmp = vaddq_s32(vAmp, vAmpStep);
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement * 2;
+							oscBufferPos += 4;
+							outputSample += 2;
+						}
+#endif
+						while (oscBufferPos != oscBufferEnd) {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							int32_t outL = multiply_32x32_rshift32_rounded(oscBufferPos[0], overallOscAmplitudeNow) << 1;
+							int32_t outR = multiply_32x32_rshift32_rounded(oscBufferPos[1], overallOscAmplitudeNow) << 1;
+							outputSample->addStereo(outL, outR);
+							oscBufferPos += 2;
+							outputSample++;
+						}
 					}
-
-					outputSample++;
-				} while (oscBufferPos != oscBufferEnd);
+				}
+				else {
+					if (doPanning) {
+#if defined(__ARM_NEON)
+						const int32x4_t vPan = {amplitudeL, amplitudeR, amplitudeL, amplitudeR};
+						while (oscBufferPos + 4 <= oscBufferEnd) {
+							int32x4_t panned = vshlq_n_s32(vqdmulhq_s32(vld1q_s32(oscBufferPos), vPan), 1);
+							vst1q_s32(&outputSample->l, vaddq_s32(vld1q_s32(&outputSample->l), panned));
+							oscBufferPos += 4;
+							outputSample += 2;
+						}
+#endif
+						while (oscBufferPos != oscBufferEnd) {
+							outputSample->addPannedStereo(oscBufferPos[0], oscBufferPos[1], amplitudeL, amplitudeR);
+							oscBufferPos += 2;
+							outputSample++;
+						}
+					}
+					else {
+#if defined(__ARM_NEON)
+						while (oscBufferPos + 4 <= oscBufferEnd) {
+							vst1q_s32(&outputSample->l,
+							          vaddq_s32(vld1q_s32(&outputSample->l), vld1q_s32(oscBufferPos)));
+							oscBufferPos += 4;
+							outputSample += 2;
+						}
+#endif
+						while (oscBufferPos != oscBufferEnd) {
+							outputSample->addStereo(oscBufferPos[0], oscBufferPos[1]);
+							oscBufferPos += 2;
+							outputSample++;
+						}
+					}
+				}
 			}
 
 			// Yes clipping
@@ -1572,30 +1639,42 @@ skipUnisonPart: {}
 				int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
 				StereoSample* __restrict__ outputSample = (StereoSample*)soundBuffer;
 				int32_t overallOscAmplitudeNow = overallOscAmplitudeLastTime;
+				const bool scaleAmp = (synthMode != SynthMode::FM);
 
-				do {
-					int32_t outputSampleL = *(oscBufferPos++);
-					int32_t outputSampleR = *(oscBufferPos++);
+				if (doPanning) {
+					do {
+						int32_t outputSampleL = *(oscBufferPos++);
+						int32_t outputSampleR = *(oscBufferPos++);
 
-					overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
-					if (synthMode != SynthMode::FM) {
-						outputSampleL = multiply_32x32_rshift32_rounded(outputSampleL, overallOscAmplitudeNow) << 1;
-						outputSampleR = multiply_32x32_rshift32_rounded(outputSampleR, overallOscAmplitudeNow) << 1;
-					}
+						if (scaleAmp) {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							outputSampleL = multiply_32x32_rshift32_rounded(outputSampleL, overallOscAmplitudeNow) << 1;
+							outputSampleR = multiply_32x32_rshift32_rounded(outputSampleR, overallOscAmplitudeNow) << 1;
+						}
 
-					sound->saturate(&outputSampleL, &lastSaturationTanHWorkingValue[0]);
-					sound->saturate(&outputSampleR, &lastSaturationTanHWorkingValue[1]);
-
-					// Write to the output buffer, panning or not
-					if (doPanning) {
+						sound->saturate(&outputSampleL, &lastSaturationTanHWorkingValue[0]);
+						sound->saturate(&outputSampleR, &lastSaturationTanHWorkingValue[1]);
 						outputSample->addPannedStereo(outputSampleL, outputSampleR, amplitudeL, amplitudeR);
-					}
-					else {
-						outputSample->addStereo(outputSampleL, outputSampleR);
-					}
+						outputSample++;
+					} while (oscBufferPos != oscBufferEnd);
+				}
+				else {
+					do {
+						int32_t outputSampleL = *(oscBufferPos++);
+						int32_t outputSampleR = *(oscBufferPos++);
 
-					outputSample++;
-				} while (oscBufferPos != oscBufferEnd);
+						if (scaleAmp) {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							outputSampleL = multiply_32x32_rshift32_rounded(outputSampleL, overallOscAmplitudeNow) << 1;
+							outputSampleR = multiply_32x32_rshift32_rounded(outputSampleR, overallOscAmplitudeNow) << 1;
+						}
+
+						sound->saturate(&outputSampleL, &lastSaturationTanHWorkingValue[0]);
+						sound->saturate(&outputSampleR, &lastSaturationTanHWorkingValue[1]);
+						outputSample->addStereo(outputSampleL, outputSampleR);
+						outputSample++;
+					} while (oscBufferPos != oscBufferEnd);
+				}
 			}
 		}
 		else {
@@ -1626,28 +1705,98 @@ skipUnisonPart: {}
 				int32_t* __restrict__ outputSample = soundBuffer;
 				int32_t overallOscAmplitudeNow = overallOscAmplitudeLastTime;
 
-				do {
-					int32_t output = *oscBufferPos;
-
+				if (!soundRenderingInStereo) {
 					if (synthMode != SynthMode::FM) {
-						overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
-						output = multiply_32x32_rshift32_rounded(output, overallOscAmplitudeNow) << 1;
-					}
-
-					if (soundRenderingInStereo) {
-						if (doPanning) {
-							((StereoSample*)outputSample)->addPannedMono(output, amplitudeL, amplitudeR);
+#if defined(__ARM_NEON)
+						int32x4_t vAmp = {overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement * 2,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement * 3,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement * 4};
+						const int32x4_t vAmpStep = vdupq_n_s32(overallOscillatorAmplitudeIncrement * 4);
+						while (oscBufferPos + 4 <= oscBufferEnd) {
+							int32x4_t s = vqrdmulhq_s32(vld1q_s32(oscBufferPos), vAmp);
+							vst1q_s32(outputSample, vaddq_s32(vld1q_s32(outputSample), s));
+							vAmp = vaddq_s32(vAmp, vAmpStep);
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement * 4;
+							oscBufferPos += 4;
+							outputSample += 4;
 						}
-						else {
-							((StereoSample*)outputSample)->addMono(output);
+#endif
+						while (oscBufferPos != oscBufferEnd) {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							*outputSample +=
+							    multiply_32x32_rshift32_rounded(*oscBufferPos, overallOscAmplitudeNow) << 1;
+							oscBufferPos++;
+							outputSample++;
 						}
-						outputSample += 2;
 					}
 					else {
-						*outputSample += output;
-						outputSample++;
+#if defined(__ARM_NEON)
+						while (oscBufferPos + 4 <= oscBufferEnd) {
+							vst1q_s32(outputSample, vaddq_s32(vld1q_s32(outputSample), vld1q_s32(oscBufferPos)));
+							oscBufferPos += 4;
+							outputSample += 4;
+						}
+#endif
+						while (oscBufferPos != oscBufferEnd) {
+							*outputSample += *oscBufferPos;
+							oscBufferPos++;
+							outputSample++;
+						}
 					}
-				} while (++oscBufferPos != oscBufferEnd);
+				}
+				else if (doPanning) {
+					if (synthMode != SynthMode::FM) {
+						do {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							int32_t output =
+							    multiply_32x32_rshift32_rounded(*oscBufferPos, overallOscAmplitudeNow) << 1;
+							((StereoSample*)outputSample)->addPannedMono(output, amplitudeL, amplitudeR);
+							outputSample += 2;
+						} while (++oscBufferPos != oscBufferEnd);
+					}
+					else {
+						do {
+							((StereoSample*)outputSample)->addPannedMono(*oscBufferPos, amplitudeL, amplitudeR);
+							outputSample += 2;
+						} while (++oscBufferPos != oscBufferEnd);
+					}
+				}
+				else {
+					if (synthMode != SynthMode::FM) {
+#if defined(__ARM_NEON)
+						int32x4_t vAmp = {overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement * 2,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement * 3,
+						                  overallOscAmplitudeNow + overallOscillatorAmplitudeIncrement * 4};
+						const int32x4_t vAmpStep = vdupq_n_s32(overallOscillatorAmplitudeIncrement * 4);
+						while (oscBufferPos + 4 <= oscBufferEnd) {
+							int32x4_t s = vqrdmulhq_s32(vld1q_s32(oscBufferPos), vAmp);
+							int32x4x2_t stereo = vzipq_s32(s, s);
+							vst1q_s32(outputSample, vaddq_s32(vld1q_s32(outputSample), stereo.val[0]));
+							vst1q_s32(outputSample + 4, vaddq_s32(vld1q_s32(outputSample + 4), stereo.val[1]));
+							vAmp = vaddq_s32(vAmp, vAmpStep);
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement * 4;
+							oscBufferPos += 4;
+							outputSample += 8;
+						}
+#endif
+						while (oscBufferPos != oscBufferEnd) {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							int32_t output =
+							    multiply_32x32_rshift32_rounded(*oscBufferPos, overallOscAmplitudeNow) << 1;
+							((StereoSample*)outputSample)->addMono(output);
+							oscBufferPos++;
+							outputSample += 2;
+						}
+					}
+					else {
+						do {
+							((StereoSample*)outputSample)->addMono(*oscBufferPos);
+							outputSample += 2;
+						} while (++oscBufferPos != oscBufferEnd);
+					}
+				}
 			}
 
 			// Yes clipping
@@ -1655,31 +1804,44 @@ skipUnisonPart: {}
 				int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
 				int32_t* __restrict__ outputSample = soundBuffer;
 				int32_t overallOscAmplitudeNow = overallOscAmplitudeLastTime;
+				const bool scaleAmp = (synthMode != SynthMode::FM);
 
-				do {
-					int32_t output = *oscBufferPos;
-
-					if (synthMode != SynthMode::FM) {
-						overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
-						output = multiply_32x32_rshift32_rounded(output, overallOscAmplitudeNow) << 1;
-					}
-
-					sound->saturate(&output, &lastSaturationTanHWorkingValue[0]);
-
-					if (soundRenderingInStereo) {
-						if (doPanning) {
-							((StereoSample*)outputSample)->addPannedMono(output, amplitudeL, amplitudeR);
+				if (!soundRenderingInStereo) {
+					do {
+						int32_t output = *oscBufferPos;
+						if (scaleAmp) {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							output = multiply_32x32_rshift32_rounded(output, overallOscAmplitudeNow) << 1;
 						}
-						else {
-							((StereoSample*)outputSample)->addMono(output);
-						}
-						outputSample += 2;
-					}
-					else {
+						sound->saturate(&output, &lastSaturationTanHWorkingValue[0]);
 						*outputSample += output;
 						outputSample++;
-					}
-				} while (++oscBufferPos != oscBufferEnd);
+					} while (++oscBufferPos != oscBufferEnd);
+				}
+				else if (doPanning) {
+					do {
+						int32_t output = *oscBufferPos;
+						if (scaleAmp) {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							output = multiply_32x32_rshift32_rounded(output, overallOscAmplitudeNow) << 1;
+						}
+						sound->saturate(&output, &lastSaturationTanHWorkingValue[0]);
+						((StereoSample*)outputSample)->addPannedMono(output, amplitudeL, amplitudeR);
+						outputSample += 2;
+					} while (++oscBufferPos != oscBufferEnd);
+				}
+				else {
+					do {
+						int32_t output = *oscBufferPos;
+						if (scaleAmp) {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							output = multiply_32x32_rshift32_rounded(output, overallOscAmplitudeNow) << 1;
+						}
+						sound->saturate(&output, &lastSaturationTanHWorkingValue[0]);
+						((StereoSample*)outputSample)->addMono(output);
+						outputSample += 2;
+					} while (++oscBufferPos != oscBufferEnd);
+				}
 			}
 		}
 	}

@@ -818,24 +818,31 @@ transformBandToTimeDomain:
 	return Error::NONE;
 }
 
-__attribute__((optimize("unroll-loops"))) void
+[[gnu::hot, gnu::target("arm")]] __attribute__((optimize("unroll-loops"))) void
 WaveTable::doRenderingLoopSingleCycle(int32_t* __restrict__ thisSample, int32_t const* bufferEnd,
                                       WaveTableBand* __restrict__ bandHere, uint32_t phase, uint32_t phaseIncrement,
                                       const int16_t* __restrict__ kernel) {
 
-	int32_t bandCycleSizeMagnitude = bandHere->cycleSizeMagnitude;
+	int32_t const bandCycleSizeMagnitude = bandHere->cycleSizeMagnitude;
+	uint32_t const bandCycleMask = (1u << bandCycleSizeMagnitude) - 1;
+	int32_t const phaseToIndexShift = 32 - bandCycleSizeMagnitude;
+#define numBitsInWindowedSyncTableSize 8
+#define rshiftAmount ((32 + kInterpolationMaxNumSamplesMagnitude) - 16 - numBitsInWindowedSyncTableSize + 1)
+	int32_t const strengthShift = rshiftAmount - bandCycleSizeMagnitude;
+	int32_t const sincLineShift =
+	    32 + kInterpolationMaxNumSamplesMagnitude - numBitsInWindowedSyncTableSize - 5 - bandCycleSizeMagnitude;
 	int16_t const* __restrict__ table = bandHere->dataAccessAddress;
 
 	do {
 		phase += phaseIncrement;
 
 		// Work out the location of the waveform data in memory
-		int32_t whichValueCentral = (phase >> (32 - bandCycleSizeMagnitude));
+		int32_t whichValueCentral = (phase >> phaseToIndexShift);
 		uint32_t whichValue = whichValueCentral - (kInterpolationMaxNumSamples >> 1);
 		int32_t whichValueStored[2];
 
 		for (int32_t i = 0; i < (kInterpolationMaxNumSamples >> 3); i++) {
-			whichValue = whichValue & ((1 << bandCycleSizeMagnitude) - 1);
+			whichValue = whichValue & bandCycleMask;
 			whichValueStored[i] = whichValue;
 			whichValue += 8;
 		}
@@ -846,21 +853,12 @@ WaveTable::doRenderingLoopSingleCycle(int32_t* __restrict__ thisSample, int32_t 
 			interpolationBuffer.val[i] = vld1q_s16(&table[whichValueStored[i]]);
 		}
 
-// Get the windowed sinc kernel that we need for this individual audio-sample
-#define numBitsInWindowedSyncTableSize 8
-#define rshiftAmount ((32 + kInterpolationMaxNumSamplesMagnitude) - 16 - numBitsInWindowedSyncTableSize + 1)
-
-		uint32_t rshifted =
-		    ((uint32_t)-phase)
-		    >> (rshiftAmount - bandCycleSizeMagnitude); // Warning - rshiftAmount is 13, so bandCycleSizeMagnitude
-		                                                // better not be bigger than that!
+		// Get the windowed sinc kernel that we need for this individual audio-sample
+		uint32_t const negPhase = (uint32_t)-phase;
+		uint32_t rshifted = negPhase >> strengthShift;
 		int16_t strength2 = rshifted & 32767;
 
-		int32_t windowedSincTableLineOffsetBytes =
-		    ((uint32_t)-phase)
-		    >> (32 + kInterpolationMaxNumSamplesMagnitude - numBitsInWindowedSyncTableSize - 5
-		        - bandCycleSizeMagnitude); // The -5 is for 32 bytes (16 samples) per line in the windowed sinc table.
-		windowedSincTableLineOffsetBytes &= 0b111100000;
+		int32_t windowedSincTableLineOffsetBytes = (negPhase >> sincLineShift) & 0b111100000;
 		int16_t const* __restrict__ sincKernelReadPos =
 		    (int16_t const*)((uint32_t)&kernel[0] + windowedSincTableLineOffsetBytes);
 
@@ -914,13 +912,18 @@ WaveTable::doRenderingLoopSingleCycle(int32_t* __restrict__ thisSample, int32_t 
 
 #define NUM_BITS_IN_WAVE_INDEX_SCALED_INPUT 30
 
-__attribute__((optimize("unroll-loops"))) void
+[[gnu::hot, gnu::target("arm")]] __attribute__((optimize("unroll-loops"))) void
 WaveTable::doRenderingLoop(int32_t* __restrict__ thisSample, int32_t const* bufferEnd, int32_t firstCycleNumber,
                            WaveTableBand* __restrict__ bandHere, uint32_t phase, uint32_t phaseIncrement,
                            uint32_t crossCycleStrength2, int32_t crossCycleStrength2Increment,
                            const int16_t* __restrict__ kernel) {
 
-	int32_t bandCycleSizeMagnitude = bandHere->cycleSizeMagnitude;
+	int32_t const bandCycleSizeMagnitude = bandHere->cycleSizeMagnitude;
+	uint32_t const bandCycleMask = (1u << bandCycleSizeMagnitude) - 1;
+	int32_t const phaseToIndexShift = 32 - bandCycleSizeMagnitude;
+	int32_t const strengthShift = rshiftAmount - bandCycleSizeMagnitude;
+	int32_t const sincLineShift =
+	    32 + kInterpolationMaxNumSamplesMagnitude - numBitsInWindowedSyncTableSize - 5 - bandCycleSizeMagnitude;
 	int32_t bandCycleSizeWithDuplicates =
 	    bandHere->cycleSizeNoDuplicates + WAVETABLE_NUM_DUPLICATE_SAMPLES_AT_END_OF_CYCLE;
 	const int16_t* bandData = bandHere->dataAccessAddress;
@@ -931,12 +934,12 @@ WaveTable::doRenderingLoop(int32_t* __restrict__ thisSample, int32_t const* buff
 		phase += phaseIncrement;
 
 		// Work out the location of the waveform data in memory
-		int32_t whichValueCentral = (phase >> (32 - bandCycleSizeMagnitude));
+		int32_t whichValueCentral = (phase >> phaseToIndexShift);
 		uint32_t whichValue = whichValueCentral - (kInterpolationMaxNumSamples >> 1);
 		int32_t whichValueStored[2];
 
 		for (int32_t i = 0; i < kInterpolationMaxNumSamples >> 3; i++) {
-			whichValue = whichValue & ((1 << bandCycleSizeMagnitude) - 1);
+			whichValue = whichValue & bandCycleMask;
 			whichValueStored[i] = whichValue;
 			whichValue += 8;
 		}
@@ -950,21 +953,12 @@ WaveTable::doRenderingLoop(int32_t* __restrict__ thisSample, int32_t const* buff
 			interpolationBuffer[1].val[i] = vld1q_s16(&table2[whichValueStored[i]]);
 		}
 
-// Get the windowed sinc kernel that we need for this individual audio-sample
-#define numBitsInWindowedSyncTableSize 8
-#define rshiftAmount ((32 + kInterpolationMaxNumSamplesMagnitude) - 16 - numBitsInWindowedSyncTableSize + 1)
-
-		uint32_t rshifted =
-		    ((uint32_t)-phase)
-		    >> (rshiftAmount - bandCycleSizeMagnitude); // Warning - rshiftAmount is 13, so bandCycleSizeMagnitude
-		                                                // better not be bigger than that!
+		// Get the windowed sinc kernel that we need for this individual audio-sample
+		uint32_t const negPhase = (uint32_t)-phase;
+		uint32_t rshifted = negPhase >> strengthShift;
 		int16_t strength2 = rshifted & 32767;
 
-		int32_t windowedSincTableLineOffsetBytes =
-		    ((uint32_t)-phase)
-		    >> (32 + kInterpolationMaxNumSamplesMagnitude - numBitsInWindowedSyncTableSize - 5
-		        - bandCycleSizeMagnitude); // The -5 is for 32 bytes (16 samples) per line in the windowed sinc table.
-		windowedSincTableLineOffsetBytes &= 0b111100000;
+		int32_t windowedSincTableLineOffsetBytes = (negPhase >> sincLineShift) & 0b111100000;
 		int16_t const* __restrict__ sincKernelReadPos =
 		    (int16_t const*)((uint32_t)&kernel[0] + windowedSincTableLineOffsetBytes);
 
@@ -1042,11 +1036,12 @@ const int16_t* getKernel(int32_t phaseIncrement, int32_t bandMaxPhaseIncrement) 
 	}
 #else
 	uint32_t phaseIncrementHere = phaseIncrement;
-	while (phaseIncrementHere >= bandMaxPhaseIncrement && whichKernel < 6) {
+	while (phaseIncrementHere >= (uint32_t)bandMaxPhaseIncrement && whichKernel < 6) {
 		whichKernel += 2;
 		phaseIncrementHere >>= 1;
 	}
-	if (whichKernel < 6 && phaseIncrementHere >= (bandMaxPhaseIncrement * 0.707)) {
+	uint32_t const threshold = (uint32_t)(multiply_32x32_rshift32(bandMaxPhaseIncrement, ONE_OVER_SQRT2_Q31) << 1);
+	if (whichKernel < 6 && phaseIncrementHere >= threshold) {
 		whichKernel++;
 	}
 #endif

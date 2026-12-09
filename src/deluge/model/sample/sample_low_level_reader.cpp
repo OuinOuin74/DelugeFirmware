@@ -936,8 +936,9 @@ void SampleLowLevelReader::jumpForwardZeroes(int32_t bufferSize, int32_t numChan
 	}
 }
 
-void SampleLowLevelReader::jumpForwardLinear(int32_t numChannels, int32_t byteDepth, uint32_t bitMask,
-                                             int32_t jumpAmount, int32_t phaseIncrement) {
+[[gnu::always_inline]] void SampleLowLevelReader::jumpForwardLinear(int32_t numChannels, int32_t byteDepth,
+                                                                      uint32_t bitMask, int32_t jumpAmount,
+                                                                      int32_t phaseIncrement) {
 
 	oscPos += phaseIncrement;
 	int32_t numSamplesToJumpForward = oscPos >> 24;
@@ -985,12 +986,13 @@ void SampleLowLevelReader::jumpForwardLinear(int32_t numChannels, int32_t byteDe
 	((24 + kInterpolationMaxNumSamplesMagnitude) - 16 - numBitsInTableSize                                             \
 	 + 1) // that's (numBitsInInput - 16 - numBitsInTableSize); = 4 for now
 
-void SampleLowLevelReader::interpolate(int32_t* __restrict__ sampleRead, int32_t numChannelsNow, int32_t whichKernel) {
+[[gnu::always_inline]] void SampleLowLevelReader::interpolate(int32_t* __restrict__ sampleRead, int32_t numChannelsNow,
+                                                              int32_t whichKernel) {
 #include "dsp/interpolation/interpolate.h"
 }
 
-void SampleLowLevelReader::interpolateLinear(int32_t* __restrict__ sampleRead, int32_t numChannelsNow,
-                                             int32_t whichKernel) {
+[[gnu::always_inline]] void SampleLowLevelReader::interpolateLinear(int32_t* __restrict__ sampleRead,
+                                                                    int32_t numChannelsNow, int32_t whichKernel) {
 #include "dsp/interpolation/interpolate_linear.h"
 }
 
@@ -1008,12 +1010,14 @@ void SampleLowLevelReader::readSamplesResampled(int32_t** __restrict__ oscBuffer
 	int32_t const byteDepth = sample->byteDepth;
 
 	int32_t* __restrict__ oscBufferPosNow = *oscBufferPos;
+	int32_t amplitudeNow = *amplitude;
 
-	char* __restrict__ cacheWritePosNow = (char*)*cacheWritePos;
+	char* __restrict__ cacheWritePosNow = cacheWritePos ? (char*)*cacheWritePos : nullptr;
 
 	int32_t const* const oscBufferEnd = oscBufferPosNow + numSamplesTotal * numChannelsAfterCondensing;
 
 	bool const stillGotActualData = clusters[0];
+	bool const condenseToMono = (numChannels == 2 && numChannelsAfterCondensing == 1);
 
 	// Windowed sinc interpolation
 	if (interpolationBufferSize > 2) {
@@ -1094,7 +1098,7 @@ skipFirstSmooth:
 			int32_t existingValueL = *oscBufferPosNow;
 
 			// If caching, do that now
-			if (writingCache) {
+			if (__builtin_expect(writingCache, 0)) {
 				for (int32_t i = 4 - kCacheByteDepth; i < 4; i++) {
 					*cacheWritePosNow = ((char*)&sampleRead[0])[i];
 					cacheWritePosNow++;
@@ -1109,23 +1113,21 @@ skipFirstSmooth:
 			}
 
 			// If condensing to mono, do that now
-			if (numChannels == 2 && numChannelsAfterCondensing == 1) {
+			if (condenseToMono) {
 				sampleRead[0] = ((sampleRead[0] >> 1) + (sampleRead[1] >> 1));
 			}
 
-			*amplitude += amplitudeIncrement;
+			amplitudeNow += amplitudeIncrement;
 
 			// Mono / left channel (or stereo condensed to mono)
-			*oscBufferPosNow = multiply_accumulate_32x32_rshift32_rounded(
-			    existingValueL, sampleRead[0],
-			    *amplitude); // sourceAmplitude is modified above; using accumulate made no difference
+			*oscBufferPosNow = multiply_accumulate_32x32_rshift32_rounded(existingValueL, sampleRead[0], amplitudeNow);
 			oscBufferPosNow++;
 
 			// Right channel
 			if (numChannelsAfterCondensing == 2) {
 				int32_t existingValueR = *oscBufferPosNow;
 				*oscBufferPosNow =
-				    multiply_accumulate_32x32_rshift32_rounded(existingValueR, sampleRead[1], *amplitude);
+				    multiply_accumulate_32x32_rshift32_rounded(existingValueR, sampleRead[1], amplitudeNow);
 				oscBufferPosNow++;
 			}
 		} while (oscBufferPosNow != oscBufferEnd);
@@ -1141,7 +1143,7 @@ skipFirstSmooth:
 		}
 
 		do {
-			if (stillGotActualData) {
+			if (__builtin_expect(stillGotActualData, 1)) {
 				jumpForwardLinear(numChannels, byteDepth, bitMask, jumpAmount, phaseIncrement);
 			}
 			else {
@@ -1155,28 +1157,27 @@ skipFirstLinear:
 			int32_t existingValueL = *oscBufferPosNow;
 
 			// If condensing to mono, do that now
-			if (numChannels == 2 && numChannelsAfterCondensing == 1) {
+			if (condenseToMono) {
 				sampleRead[0] = ((sampleRead[0] >> 1) + (sampleRead[1] >> 1));
 			}
 
-			*amplitude += amplitudeIncrement;
+			amplitudeNow += amplitudeIncrement;
 
 			// Mono / left channel (or stereo condensed to mono)
-			*oscBufferPosNow = multiply_accumulate_32x32_rshift32_rounded(
-			    existingValueL, sampleRead[0],
-			    *amplitude); // sourceAmplitude is modified above; using accumulate made no difference
+			*oscBufferPosNow = multiply_accumulate_32x32_rshift32_rounded(existingValueL, sampleRead[0], amplitudeNow);
 			oscBufferPosNow++;
 
 			// Right channel
 			if (numChannelsAfterCondensing == 2) {
 				int32_t existingValueR = *oscBufferPosNow;
 				*oscBufferPosNow =
-				    multiply_accumulate_32x32_rshift32_rounded(existingValueR, sampleRead[1], *amplitude);
+				    multiply_accumulate_32x32_rshift32_rounded(existingValueR, sampleRead[1], amplitudeNow);
 				oscBufferPosNow++;
 			}
 		} while (oscBufferPosNow != oscBufferEnd);
 	}
 
+	*amplitude = amplitudeNow;
 	*oscBufferPos = oscBufferPosNow;
 	if (cacheWritePos) {
 		*cacheWritePos = cacheWritePosNow;
@@ -1195,40 +1196,84 @@ void SampleLowLevelReader::readSamplesNative(int32_t** __restrict__ bufferPos, i
 
 	int32_t const byteDepth = sample->byteDepth;
 	uint32_t const bitMask = sample->bitMask;
+	int32_t amplitudeNow = *amplitude;
 
-	do {
-		int32_t sampleReadL = *(int32_t*)currentPlayPosNow;
-
-		int32_t existingValueL = *bufferPosNow;
-		*amplitude += amplitudeIncrement;
-		sampleReadL &= bitMask;
-
-		int32_t sampleReadR;
-		if (numChannels == 2) {
-			sampleReadR = *(int32_t*)(currentPlayPosNow + byteDepth) & bitMask;
-
-			// If condensing to mono, do that now
-			if (numChannelsAfterCondensing == 1) {
-				sampleReadL = ((sampleReadL >> 1) + (sampleReadR >> 1));
+	if (numChannels == 1) {
+#if defined(__ARM_NEON)
+		// Fast NEON path for forward 16-bit mono samples (4 samples per iteration)
+		if (byteDepth == 2 && jumpAmount == 2 && numSamplesTotal >= 4) {
+			const int16_t* __restrict__ src16 = (const int16_t*)(currentPlayPosNow + 2);
+			int32x4_t vAmp = {amplitudeNow + amplitudeIncrement, amplitudeNow + amplitudeIncrement * 2,
+			                  amplitudeNow + amplitudeIncrement * 3, amplitudeNow + amplitudeIncrement * 4};
+			const int32x4_t vAmpStep = vdupq_n_s32(amplitudeIncrement * 4);
+			while (bufferPosNow + 4 <= bufferEndNow) {
+				int16x4_t s16 = vld1_s16(src16);
+				int32x4_t s32 = vshll_n_s16(s16, 16);
+				int32x4_t existing = vld1q_s32(bufferPosNow);
+				int32x4_t scaled = vshrq_n_s32(vqrdmulhq_s32(s32, vAmp), 1);
+				vst1q_s32(bufferPosNow, vaddq_s32(existing, scaled));
+				vAmp = vaddq_s32(vAmp, vAmpStep);
+				amplitudeNow += amplitudeIncrement * 4;
+				src16 += 4;
+				bufferPosNow += 4;
 			}
+			currentPlayPosNow = (char*)src16 - 2;
 		}
-
-		currentPlayPosNow += jumpAmount;
-
-		// Mono / left channel (or stereo condensed to mono)
-		*bufferPosNow = multiply_accumulate_32x32_rshift32_rounded(
-		    existingValueL, sampleReadL,
-		    *amplitude); // *amplitude is modified above; using accumulate made no difference
-		bufferPosNow++;
-
-		// Right channel
-		if (numChannelsAfterCondensing == 2) {
-			int32_t existingValueR = *bufferPosNow;
-			*bufferPosNow = multiply_accumulate_32x32_rshift32_rounded(existingValueR, sampleReadR, *amplitude);
+#endif
+		while (bufferPosNow != bufferEndNow) {
+			int32_t sampleReadL = (*(int32_t*)currentPlayPosNow) & bitMask;
+			currentPlayPosNow += jumpAmount;
+			amplitudeNow += amplitudeIncrement;
+			*bufferPosNow = multiply_accumulate_32x32_rshift32_rounded(*bufferPosNow, sampleReadL, amplitudeNow);
 			bufferPosNow++;
 		}
-	} while (bufferPosNow != bufferEndNow);
+	}
+	else if (numChannelsAfterCondensing == 2) {
+#if defined(__ARM_NEON)
+		// Fast NEON path for forward 16-bit stereo samples (2 stereo frames = 4 int32s per iteration)
+		if (byteDepth == 2 && jumpAmount == 4 && numSamplesTotal >= 2) {
+			const int16_t* __restrict__ src16 = (const int16_t*)(currentPlayPosNow + 2);
+			int32x4_t vAmp = {amplitudeNow + amplitudeIncrement, amplitudeNow + amplitudeIncrement,
+			                  amplitudeNow + amplitudeIncrement * 2, amplitudeNow + amplitudeIncrement * 2};
+			const int32x4_t vAmpStep = vdupq_n_s32(amplitudeIncrement * 2);
+			while (bufferPosNow + 4 <= bufferEndNow) {
+				int16x4_t s16 = vld1_s16(src16);
+				int32x4_t s32 = vshll_n_s16(s16, 16);
+				int32x4_t existing = vld1q_s32(bufferPosNow);
+				int32x4_t scaled = vshrq_n_s32(vqrdmulhq_s32(s32, vAmp), 1);
+				vst1q_s32(bufferPosNow, vaddq_s32(existing, scaled));
+				vAmp = vaddq_s32(vAmp, vAmpStep);
+				amplitudeNow += amplitudeIncrement * 2;
+				src16 += 4;
+				bufferPosNow += 4;
+			}
+			currentPlayPosNow = (char*)src16 - 2;
+		}
+#endif
+		while (bufferPosNow != bufferEndNow) {
+			int32_t sampleReadL = (*(int32_t*)currentPlayPosNow) & bitMask;
+			int32_t sampleReadR = (*(int32_t*)(currentPlayPosNow + byteDepth)) & bitMask;
+			currentPlayPosNow += jumpAmount;
+			amplitudeNow += amplitudeIncrement;
+			bufferPosNow[0] = multiply_accumulate_32x32_rshift32_rounded(bufferPosNow[0], sampleReadL, amplitudeNow);
+			bufferPosNow[1] = multiply_accumulate_32x32_rshift32_rounded(bufferPosNow[1], sampleReadR, amplitudeNow);
+			bufferPosNow += 2;
+		}
+	}
+	else {
+		// Stereo source condensed to mono output
+		while (bufferPosNow != bufferEndNow) {
+			int32_t sampleReadL = (*(int32_t*)currentPlayPosNow) & bitMask;
+			int32_t sampleReadR = (*(int32_t*)(currentPlayPosNow + byteDepth)) & bitMask;
+			currentPlayPosNow += jumpAmount;
+			int32_t condensed = (sampleReadL >> 1) + (sampleReadR >> 1);
+			amplitudeNow += amplitudeIncrement;
+			*bufferPosNow = multiply_accumulate_32x32_rshift32_rounded(*bufferPosNow, condensed, amplitudeNow);
+			bufferPosNow++;
+		}
+	}
 
+	*amplitude = amplitudeNow;
 	*bufferPos = bufferPosNow;
 	currentPlayPos = currentPlayPosNow;
 }
