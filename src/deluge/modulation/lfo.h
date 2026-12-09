@@ -23,8 +23,8 @@
 class LFO {
 public:
 	LFO() = default;
-	uint32_t phase;
-	int32_t holdValue;
+	uint32_t phase{0};
+	int32_t holdValue{0};
 	[[gnu::always_inline]] int32_t render(int32_t numSamples, LFOType waveType, uint32_t phaseIncrement) {
 		int32_t value;
 		switch (waveType) {
@@ -51,13 +51,14 @@ public:
 			}
 			else if (phase + phaseIncrement * numSamples < phase) {
 				holdValue = CONG;
+				value = holdValue;
 			}
 			else {
 				value = holdValue;
 			}
 			break;
 
-		case LFOType::RANDOM_WALK:
+		case LFOType::RANDOM_WALK: {
 			uint32_t range = 4294967295u / 20;
 			if (phase == 0) {
 				value = (range / 2) - CONG % range;
@@ -75,11 +76,13 @@ public:
 				// holdValue == -8 * range => (holdValue / -16) + (range / 2) ==
 				// range => next holdValue >= current holdValuie
 				holdValue += (holdValue / -16) + (range / 2) - CONG % range;
+				value = holdValue;
 			}
 			else {
 				value = holdValue;
 			}
 			break;
+		}
 		}
 
 		phase += phaseIncrement * numSamples;

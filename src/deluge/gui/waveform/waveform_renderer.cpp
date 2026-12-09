@@ -71,8 +71,8 @@ bool WaveformRenderer::renderAsSingleRow(Sample* sample, int64_t xScroll, uint64
 	int32_t xStartSource = xStart;
 	int32_t xEndSource = xEnd;
 	if (reversed) {
-		xStartSource = kDisplayWidth - 1 - xEnd;
-		xEndSource = kDisplayWidth - 1 - xStart;
+		xStartSource = kDisplayWidth - xEnd;
+		xEndSource = kDisplayWidth - xStart;
 	}
 
 	bool completeSuccess = findPeaksPerCol(sample, xScroll, xZoom, data, recorder, xStartSource, xEndSource);
@@ -436,7 +436,7 @@ cantReadData:
 				if (nextSampleCluster->cluster && nextSampleCluster->cluster->numReasonsToBeLoaded < 0) {
 					FREEZE_WITH_ERROR("E450"); // Trying to catch errer before i028, which users have gotten.
 				}
-				nextCluster = nextSampleCluster->getCluster(sample, clusterIndexToDo, CLUSTER_LOAD_IMMEDIATELY);
+				nextCluster = nextSampleCluster->getCluster(sample, clusterIndexToDo + 1, CLUSTER_LOAD_IMMEDIATELY);
 
 				if (cluster->numReasonsToBeLoaded <= 0) {
 					FREEZE_WITH_ERROR("E342"); // Trying to catch E340 below, which Ron R got while recording

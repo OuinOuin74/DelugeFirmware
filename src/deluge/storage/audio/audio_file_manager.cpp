@@ -1444,7 +1444,7 @@ bool AudioFileManager::loadingQueueHasAnyLowestPriorityElements() {
 	int32_t numElements = loadingQueue.getNumElements();
 	return (numElements
 	        && ((PriorityQueueElement*)audioFileManager.loadingQueue.getElementAddress(numElements - 1))->priorityRating
-	               == 0xFFFFFFFF);
+	               == ClusterPriorityQueue::encodePriorityKey(0xFFFFFFFFu));
 }
 
 // Caller must also set alternateAudioFileLoadPath.

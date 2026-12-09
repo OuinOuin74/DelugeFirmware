@@ -218,8 +218,10 @@ public:
 	 * @return Response The PIC response message (Response::NONE if no byte immediately available)
 	 */
 	static Response read() {
-		uint8_t value;
-		uartGetChar(UART_ITEM_PIC, (char*)&value);
+		uint8_t value = 0;
+		if (!uartGetChar(UART_ITEM_PIC, (char*)&value)) {
+			return Response::NONE;
+		}
 		return Response{value};
 	}
 
@@ -249,7 +251,11 @@ public:
 		uint16_t timeWaitBegan = *TCNT[TIMER_SYSTEM_FAST];
 		int32_t result = 1; // error with failure by default
 		while ((uint16_t)(*TCNT[TIMER_SYSTEM_FAST] - timeWaitBegan) < timeout) {
-			result = handler(PIC::read());
+			uint8_t value = 0;
+			if (!uartGetChar(UART_ITEM_PIC, (char*)&value)) {
+				continue;
+			}
+			result = handler(Response{value});
 			if (result != 0) {
 				return result;
 			}

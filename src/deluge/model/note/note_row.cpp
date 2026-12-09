@@ -1494,7 +1494,7 @@ Error NoteRow::quantize(ModelStackWithNoteRow* modelStack, int32_t increment, in
 		// We make a memory-speed tradeoff here and only rotate by 1 note at a time. It would be more CPU-efficient to
 		// have a buffer of rotateAmount notes and cycle the notes through there, but creating such a buffer requires
 		// allocation which makes it not worthwhile in the common case of only rotating by 1 or 2 notes.
-		while (rotateAmount >= 0) {
+		while (rotateAmount > 0) {
 			// Swap the notes to the right, so the note with a negative position ends up at the end.
 			int32_t lastNoteIdx = finalNumElements - 1;
 			for (auto i = 1; i < finalNumElements; ++i) {
@@ -1555,7 +1555,7 @@ Error NoteRow::changeNotesAcrossAllScreens(int32_t editPos, ModelStackWithNoteRo
 
 	// If no Notes, nothing to do.
 	if (!notes.getNumElements()) {
-		Error::NONE;
+		return Error::NONE;
 	}
 
 	uint32_t wrapEditLevel = ((InstrumentClip*)modelStack->getTimelineCounter())->getWrapEditLevel();
@@ -1594,7 +1594,7 @@ Error NoteRow::changeNotesAcrossAllScreens(int32_t editPos, ModelStackWithNoteRo
 		int32_t posThisScreen = screenIndex * wrapEditLevel + editPos;
 
 		Note* __restrict__ thisNote = notes.getElement(indexThisScreen);
-		if (thisNote->pos == posThisScreen) {
+		if (thisNote && thisNote->pos == posThisScreen) {
 			// Do the action
 
 			switch (changeType) {

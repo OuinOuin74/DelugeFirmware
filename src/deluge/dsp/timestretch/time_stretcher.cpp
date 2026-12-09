@@ -1052,7 +1052,7 @@ void TimeStretcher::readFromBuffer(int32_t* __restrict__ oscBufferPos, int32_t n
                                    int32_t numChannelsAfterCondensing, int32_t sourceAmplitudeNow,
                                    int32_t amplitudeIncrementNow, int32_t* __restrict__ bufferReadPos) {
 
-	int32_t* oscBufferEndNow = oscBufferPos + numSamples * numChannels;
+	int32_t* oscBufferEndNow = oscBufferPos + numSamples * numChannelsAfterCondensing;
 
 	do {
 		int32_t sampleRead[2];

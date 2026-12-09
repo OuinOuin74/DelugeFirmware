@@ -30,6 +30,8 @@ class ClusterPriorityQueue final : public OrderedResizeableArrayWith32bitKey {
 public:
 	ClusterPriorityQueue();
 
+	static constexpr uint32_t encodePriorityKey(uint32_t priorityRating) { return priorityRating ^ 0x80000000u; }
+
 	Error add(Cluster* cluster, uint32_t priorityRating);
 	Cluster* grabHead();
 	bool removeIfPresent(Cluster* cluster);

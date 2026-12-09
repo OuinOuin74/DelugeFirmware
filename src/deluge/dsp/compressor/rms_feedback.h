@@ -42,6 +42,8 @@ public:
 		er = 0;
 		mean = 0;
 		onLastTime = false;
+		hpfL.reset();
+		hpfR.reset();
 	}
 
 	/// Render the compressor in-place using the provided buffer.
@@ -127,8 +129,8 @@ public:
 	/// A inverse (1/x) mapping is used, where 0 corresponds to a ratio of 2:1, 2^31 corresponds to a ratio of 256:1.
 	constexpr int32_t setRatio(q31_t rat) {
 		ratioKnobPos = rat;
-		fraction = 0.5f + (float(ratioKnobPos) / ONE_Q31f) / 2;
-		ratio = 1 / (1 - fraction);
+		fraction = std::min(0.5f + (float(ratioKnobPos) / ONE_Q31f) / 2.0f, 1.0f - (1.0f / 256.0f));
+		ratio = 1.0f / (1.0f - fraction);
 		return ratio;
 	}
 

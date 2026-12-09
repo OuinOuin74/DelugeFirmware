@@ -26,13 +26,16 @@ ClusterPriorityQueue::ClusterPriorityQueue()
 
 // Returns error
 Error ClusterPriorityQueue::add(Cluster* cluster, uint32_t priorityRating) {
-	int32_t i = insertAtKey((int32_t)cluster);
+	// OrderedResizeableArrayWith32bitKey uses signed int32_t comparisons on offset 0,
+	// so XOR with 0x80000000u to preserve unsigned uint32_t ordering (0 = highest, 0xFFFFFFFF = lowest).
+	uint32_t encodedKey = encodePriorityKey(priorityRating);
+	int32_t i = insertAtKey(static_cast<int32_t>(encodedKey));
 	if (i == -1) {
 		return Error::INSUFFICIENT_RAM;
 	}
 
 	PriorityQueueElement* element = (PriorityQueueElement*)getElementAddress(i);
-	element->priorityRating = priorityRating;
+	element->priorityRating = encodedKey;
 	element->cluster = cluster;
 	return Error::NONE;
 }

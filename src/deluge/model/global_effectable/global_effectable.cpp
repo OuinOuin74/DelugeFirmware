@@ -1174,9 +1174,12 @@ void GlobalEffectable::processFXForGlobalEffectable(StereoSample* inputBuffer, i
 				modFXBuffer = NULL;
 			}
 		}
-		else if (modFXGrainBuffer) {
-			delugeDealloc(modFXGrainBuffer);
-			modFXGrainBuffer = NULL;
+		else {
+			if (modFXGrainBuffer) {
+				delugeDealloc(modFXGrainBuffer);
+				modFXGrainBuffer = NULL;
+			}
+			modFXTypeNow = ModFXType::NONE;
 		}
 	}
 	else {

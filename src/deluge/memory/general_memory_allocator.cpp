@@ -100,6 +100,9 @@ void* GeneralMemoryAllocator::allocExternal(uint32_t requiredSize) {
 	return address;
 }
 void GeneralMemoryAllocator::deallocExternal(void* address) {
+	if (!address) {
+		return;
+	}
 	return regions[MEMORY_REGION_EXTERNAL].dealloc(address);
 }
 
@@ -212,6 +215,9 @@ uint32_t GeneralMemoryAllocator::extendRightAsMuchAsEasilyPossible(void* address
 }
 
 void GeneralMemoryAllocator::dealloc(void* address) {
+	if (!address) {
+		return;
+	}
 	return regions[getRegion(address)].dealloc(address);
 }
 

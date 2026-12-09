@@ -133,7 +133,7 @@ float RMSFeedbackCompressor::calcRMS(StereoSample* buffer, uint16_t numSamples) 
 	float lastMean = mean;
 	do {
 		q31_t l = thisSample->l - hpfL.doFilter(thisSample->l, hpfA_);
-		q31_t r = thisSample->r - hpfL.doFilter(thisSample->r, hpfA_);
+		q31_t r = thisSample->r - hpfR.doFilter(thisSample->r, hpfA_);
 		q31_t s = std::max(std::abs(l), std::abs(r));
 		sum += multiply_32x32_rshift32(s, s);
 

@@ -117,7 +117,9 @@ void CVEngine::switchGateOn(int32_t channel, int32_t doInstantlyIfPossible) {
 
 	if (doInstantlyIfPossible) {
 		uint32_t timeSinceLastSwitchedOff = AudioEngine::audioSampleTimer - gateChannels[channel].timeLastSwitchedOff;
-		if (timeSinceLastSwitchedOff >= minGateOffTime * 441) {
+		uint32_t gateMinDelayInSamples =
+		    ((uint32_t)minGateOffTime * 289014) >> 16; // *4.41 (100us units at 44.1kHz)
+		if (timeSinceLastSwitchedOff >= gateMinDelayInSamples) {
 			physicallySwitchGate(channel);
 			return;
 		}

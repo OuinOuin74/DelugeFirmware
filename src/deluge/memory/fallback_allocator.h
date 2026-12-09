@@ -38,7 +38,11 @@ public:
 		}
 	}
 
-	void deallocate(T* p, std::size_t n) { GeneralMemoryAllocator::get().deallocExternal(p); }
+	void deallocate(T* p, std::size_t n) {
+		if (p) {
+			GeneralMemoryAllocator::get().deallocExternal(p);
+		}
+	}
 
 	template <typename U>
 	bool operator==(const deluge::memory::fallback_allocator<U>& o) {
