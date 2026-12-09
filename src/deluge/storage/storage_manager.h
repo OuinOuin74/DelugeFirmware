@@ -77,6 +77,7 @@ public:
 	bool closeFile();
 	Error closeFileAfterWriting(char const* path = nullptr, char const* beginningString = nullptr,
 	                            char const* endString = nullptr);
+	Error verifyWrittenFile(char const* beginningString, char const* endString);
 	uint32_t readCharXML(char* thisChar);
 	void write(char const* output);
 	void writef(char const* format, ...);

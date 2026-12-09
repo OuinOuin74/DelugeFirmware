@@ -1142,25 +1142,39 @@ Error StorageManager::closeFileAfterWriting(char const* path, char const* beginn
 		return Error::WRITE_FAIL;
 	}
 
-	if (path) {
-		// Check file exists
-		result = f_open(&fileSystemStuff.currentFile, path, FA_READ);
-		if (result) {
-			return Error::WRITE_FAIL;
-		}
+	// Read-back verification needs a path to reopen the file
+	if (!path) {
+		return Error::NONE;
 	}
 
+	result = f_open(&fileSystemStuff.currentFile, path, FA_READ);
+	if (result) {
+		return Error::WRITE_FAIL;
+	}
+
+	error = verifyWrittenFile(beginningString, endString);
+
+	result = f_close(&fileSystemStuff.currentFile);
+	if (result && error == Error::NONE) {
+		error = Error::WRITE_FAIL;
+	}
+
+	return error;
+}
+
+// Expects fileSystemStuff.currentFile to be open for reading; leaves closing it to the caller
+Error StorageManager::verifyWrittenFile(char const* beginningString, char const* endString) {
 	// Check size
 	if (f_size(&fileSystemStuff.currentFile) != fileTotalBytesWritten) {
 		return Error::WRITE_FAIL;
 	}
 
+	UINT dontCare;
+
 	// Check beginning
 	if (beginningString) {
-		UINT dontCare;
 		int32_t length = strlen(beginningString);
-		result = f_read(&fileSystemStuff.currentFile, miscStringBuffer, length, &dontCare);
-		if (result) {
+		if (f_read(&fileSystemStuff.currentFile, miscStringBuffer, length, &dontCare)) {
 			return Error::WRITE_FAIL;
 		}
 		if (memcmp(miscStringBuffer, beginningString, length)) {
@@ -1170,26 +1184,16 @@ Error StorageManager::closeFileAfterWriting(char const* path, char const* beginn
 
 	// Check end
 	if (endString) {
-		UINT dontCare;
 		int32_t length = strlen(endString);
-
-		result = f_lseek(&fileSystemStuff.currentFile, fileTotalBytesWritten - length);
-		if (result) {
+		if (f_lseek(&fileSystemStuff.currentFile, fileTotalBytesWritten - length)) {
 			return Error::WRITE_FAIL;
 		}
-
-		result = f_read(&fileSystemStuff.currentFile, miscStringBuffer, length, &dontCare);
-		if (result) {
+		if (f_read(&fileSystemStuff.currentFile, miscStringBuffer, length, &dontCare)) {
 			return Error::WRITE_FAIL;
 		}
 		if (memcmp(miscStringBuffer, endString, length)) {
 			return Error::WRITE_FAIL;
 		}
-	}
-
-	result = f_close(&fileSystemStuff.currentFile);
-	if (result) {
-		return Error::WRITE_FAIL;
 	}
 
 	return Error::NONE;
@@ -1422,16 +1426,19 @@ Error StorageManager::loadInstrumentFromFile(Song* song, InstrumentClip* clip, O
 deleteInstrumentAndGetOut:
 		D_PRINTLN("abandoning load -  %s", name->get());
 		newInstrument->deleteBackedUpParamManagers(song);
-		void* toDealloc = static_cast<void*>(newInstrument);
+		// Instrument isn't the first base of SoundInstrument, so recover the full allocation start
+		void* toDealloc = dynamic_cast<void*>(newInstrument);
 		newInstrument->~Instrument();
 		delugeDealloc(toDealloc);
 
 		return error;
 	}
 
-	// Check that a ParamManager was actually loaded for the Instrument, cos if not, that'd spell havoc
-	if (!song->getBackedUpParamManagerPreferablyWithClip((ModControllableAudio*)newInstrument->toModControllable(),
-	                                                     NULL)) {
+	// Check that a ParamManager was actually loaded for the Instrument, cos if not, that'd spell havoc.
+	// MIDI instruments create their ParamManager later and are not ModControllableAudio objects.
+	if (outputType != OutputType::MIDI_OUT
+	    && !song->getBackedUpParamManagerPreferablyWithClip(
+	        static_cast<ModControllableAudio*>(newInstrument->toModControllable()), NULL)) {
 
 		// Prior to V2.0 (or was it only in V1.0 on the 40-pad?) Kits didn't have anything that would have caused the
 		// paramManager to be created when we read the Kit just now. So, just make one.
@@ -1445,9 +1452,6 @@ deleteInstrumentAndGetOut:
 			GlobalEffectableForClip::initParams(&paramManager);
 			((Kit*)newInstrument)->compensateInstrumentVolumeForResonance(&paramManager, song); // Necessary?
 			song->backUpParamManager(((Kit*)newInstrument), clip, &paramManager, true);
-		}
-		else if (outputType == OutputType::MIDI_OUT) {
-			// midi instruments make the param manager later
 		}
 		else {
 paramManagersMissing:
@@ -1497,27 +1501,26 @@ Error StorageManager::loadSynthToDrum(Song* song, InstrumentClip* clip, bool may
 
 	Error error = openInstrumentFile(outputType, filePointer);
 	if (error != Error::NONE) {
-		return error;
+		goto deleteDrumAndGetOut;
 	}
 
 	AudioEngine::logAction("loadInstrumentFromFile");
 
 	error = newDrum->readFromFile(song, clip, 0);
 
-	bool fileSuccess = closeFile();
+	if (!closeFile() && error == Error::NONE) {
+		error = Error::SD_CARD;
+	}
 
 	// If that somehow didn't work...
-	if (error != Error::NONE || !fileSuccess) {
-
-		void* toDealloc = static_cast<void*>(newDrum);
+	if (error != Error::NONE) {
+		// readFromFile() may already have backed up a ParamManager keyed by this drum
+		song->deleteBackedUpParamManagersForModControllable(newDrum);
+deleteDrumAndGetOut:
+		void* toDealloc = dynamic_cast<void*>(newDrum);
 		newDrum->~SoundDrum();
 		GeneralMemoryAllocator::get().dealloc(toDealloc);
 		return error;
-
-		if (!fileSuccess) {
-			error = Error::SD_CARD;
-			return error;
-		}
 	}
 	// these have to get cleared, otherwise we keep creating drums that aren't attached to note rows
 	if (*getInstrument) {

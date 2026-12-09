@@ -1137,6 +1137,10 @@ int32_t Sample::investigateFundamentalPitch(int32_t fundamentalIndexProvided, in
 				break;
 			}
 			int32_t searchMin = searchCentre - uncertaintyMarginHere;
+			// A bogus estimate can put the window below the table - stop rather than read out of bounds
+			if (searchMin < 0) {
+				break;
+			}
 
 			int32_t highestFoundHere = 0;
 
@@ -1159,13 +1163,14 @@ examineHarmonic:
 		float newEstimatedFundamentalIndex = floatIndexTable[currentIndex >> 1] / h;
 
 		int32_t nextMidIndex = currentIndex + ((fundamentalIndexProvided + 1) >> 1); // Round up
+		nextMidIndex = std::min(nextMidIndex, tableSize - 1);
 		uint64_t nextSumTableValue = sumTable[nextMidIndex];
 		uint64_t surroundingSum = nextSumTableValue - lastSumTableValue;
 
 		lastSumTableValue = nextSumTableValue;
 
 		int32_t heightRightHere = heightTable[currentIndex];
-		int32_t heightRelativeToSurroundings = ((uint64_t)heightRightHere << 18) / surroundingSum;
+		int32_t heightRelativeToSurroundings = surroundingSum ? ((uint64_t)heightRightHere << 18) / surroundingSum : 0;
 
 		int32_t strengthThisHarmonic = ((uint64_t)heightRelativeToSurroundings * (uint64_t)heightRightHere) >> 20;
 		total += strengthThisHarmonic;
@@ -1300,6 +1305,8 @@ float Sample::determinePitch(bool doingSingleCycle, float minFreqHz, float maxFr
 	int32_t* fftHeights = fftInput; // We'll overwrite the original input with this data
 
 	float* floatIndexTable = (float*)((uint32_t)fftInput + fftInputSize + fftOutputSize);
+	// Only written at peaks, so clear out whatever the allocator left here
+	memset(floatIndexTable, 0, floatIndexTableSize);
 
 	int32_t defaultLengthDoublings = 0;
 
@@ -1573,6 +1580,9 @@ doneReading:
 		lastValue2 = lastValue1;
 		lastValue1 = thisValue;
 	}
+
+	// The loop above only ever zeroes the previous bin, so zero the final bin which can never be a peak
+	fftHeights[(kPitchDetectWindowSize >> 1) - 1] = 0;
 
 #if PITCH_DETECT_DEBUG_LEVEL
 	D_PRINTLN("");

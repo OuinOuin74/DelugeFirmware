@@ -63,7 +63,8 @@ Error ParamManager::setupMIDI() {
 		return Error::INSUFFICIENT_RAM;
 	}
 
-	summaries[1] = summaries[0]; // Potentially shuffle the expression params over.
+	destructAndForgetMainParamCollections(); // Don't leak a previous setup. Leaves any expression params in slot 0
+	summaries[1] = summaries[0];             // Shuffle the expression params over.
 	summaries[0].paramCollection = new (memory) MIDIParamCollection(&summaries[0]);
 	summaries[2] = {0};
 	expressionParamSetOffset = 1;
@@ -76,8 +77,10 @@ Error ParamManager::setupUnpatched() {
 		return Error::INSUFFICIENT_RAM;
 	}
 
+	destructAndForgetMainParamCollections(); // Don't leak a previous setup. Leaves any expression params in slot 0
+	summaries[1] = summaries[0];             // Shuffle the expression params over, rather than overwriting them
 	summaries[0].paramCollection = new (memoryUnpatched) UnpatchedParamSet(&summaries[0]);
-	summaries[1] = {0};
+	summaries[2] = {0};
 	expressionParamSetOffset = 1;
 	return Error::NONE;
 }
@@ -101,10 +104,12 @@ ramError2:
 		goto ramError2;
 	}
 
+	destructAndForgetMainParamCollections(); // Don't leak a previous setup. Leaves any expression params in slot 0
+	summaries[3] = summaries[0];             // Shuffle the expression params over, rather than overwriting them
 	summaries[0].paramCollection = new (memoryUnpatched) UnpatchedParamSet(&summaries[0]);
 	summaries[1].paramCollection = new (memoryPatched) PatchedParamSet(&summaries[1]);
 	summaries[2].paramCollection = new (memoryPatchCables) PatchCableSet(&summaries[2]);
-	summaries[3] = {0};
+	summaries[4] = {0};
 	expressionParamSetOffset = 3;
 	return Error::NONE;
 }
@@ -199,9 +204,14 @@ Error ParamManager::cloneParamCollectionsFrom(ParamManager* other, bool copyAuto
 				delugeDealloc(newSummary->paramCollection);
 			}
 
-			// Mark that there's nothing here
-			summaries[0] = mpeParamsOrNullHere;
-			summaries[1] = {0};
+			if (this == other) {
+				// beenCloned() runs on a shallow copy of a NoteRow, so none of these pointers belong to us yet.
+				for (auto& summary : summaries) {
+					summary = {0};
+				}
+				expressionParamSetOffset = 0;
+			}
+			// Otherwise leave our existing collections untouched, rather than forgetting (and leaking) them
 			return Error::INSUFFICIENT_RAM;
 		}
 
@@ -238,6 +248,12 @@ Error ParamManager::cloneParamCollectionsFrom(ParamManager* other, bool copyAuto
 		}
 	}
 
+	// Any main collections we already owned are about to be overwritten - free them (keeping our expression params,
+	// which were captured above). When cloning from self, the pointers aren't ours to free.
+	if (this != other) {
+		destructAndForgetMainParamCollections();
+	}
+
 	// And finally, copy the pointers and flags from newSummaries to our permanent summaries array.
 	newSummary = newSummaries;
 	ParamCollectionSummary* destSummaries = summaries;
@@ -248,6 +264,10 @@ Error ParamManager::cloneParamCollectionsFrom(ParamManager* other, bool copyAuto
 		}
 		destSummaries++;
 		newSummary++;
+	}
+	// Clear anything left past the terminator from a previous, longer layout
+	for (destSummaries++; destSummaries != &summaries[PARAM_COLLECTIONS_STORAGE_NUM]; destSummaries++) {
+		*destSummaries = {0};
 	}
 
 	expressionParamSetOffset = other->expressionParamSetOffset;
@@ -262,14 +282,14 @@ Error ParamManager::beenCloned(int32_t reverseDirectionWithLength) {
 
 // Does *not* forget MPE params
 void ParamManager::forgetParamCollections() {
-	summaries[0].paramCollection = getExpressionParamSet();
+	// Copy the whole summary, not just the pointer - otherwise the expression set inherits automated/interpolating
+	// flags of whatever main collection was in slot 0.
+	summaries[0] = *getExpressionParamSetSummary();
 	summaries[1] = {0};
 	expressionParamSetOffset = 0;
-#if ALPHA_OR_BETA_VERSION
 	summaries[2] = {0};
 	summaries[3] = {0};
 	summaries[4] = {0};
-#endif
 }
 
 // This one deletes MPE params too
@@ -283,6 +303,16 @@ void ParamManager::destructAndForgetParamCollections() {
 
 	summaries[0] = {0};
 	expressionParamSetOffset = 0;
+}
+
+void ParamManager::destructAndForgetMainParamCollections() {
+	for (int32_t i = 0; i < expressionParamSetOffset; i++) {
+		if (summaries[i].paramCollection) {
+			summaries[i].paramCollection->~ParamCollection();
+			delugeDealloc(summaries[i].paramCollection);
+		}
+	}
+	forgetParamCollections(); // Shuffles any expression params down to the start
 }
 
 // Returns whether there is one / one could be created.
