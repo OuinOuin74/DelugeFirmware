@@ -5,7 +5,7 @@ set(CMAKE_TOOLCHAIN_FILE ${CMAKE_CURRENT_LIST_DIR}/scripts/cmake/CMakeToolchainD
 
 project(Deluge
     LANGUAGES CXX C ASM
-    VERSION 1.1.6
+    VERSION 1.1.7
 )
 include(FetchContent)
 include(ProcessorCount)
@@ -165,7 +165,11 @@ add_compile_options(
 
     # Link time optimizations
     $<$<CONFIG:RELEASE,RELWITHDEBINFO>:-flto=auto>
+    $<$<CONFIG:RELEASE,RELWITHDEBINFO>:-flto-partition=none>
     $<$<CONFIG:RELEASE,RELWITHDEBINFO>:-fuse-linker-plugin>
+    $<$<CONFIG:RELEASE,RELWITHDEBINFO>:-fdevirtualize-at-ltrans>
+    $<$<CONFIG:RELEASE,RELWITHDEBINFO>:-fsplit-loops>
+    $<$<CONFIG:RELEASE,RELWITHDEBINFO>:-funswitch-loops>
     -ffunction-sections
     -fdata-sections
 
@@ -263,7 +267,9 @@ target_link_options(deluge PUBLIC
 
     # Link-Time Optimization
     $<$<CONFIG:RELEASE,RELWITHDEBINFO>:-flto=auto>
+    $<$<CONFIG:RELEASE,RELWITHDEBINFO>:-flto-partition=none>
     $<$<CONFIG:RELEASE,RELWITHDEBINFO>:-fuse-linker-plugin>
+    $<$<CONFIG:RELEASE,RELWITHDEBINFO>:-fdevirtualize-at-ltrans>
 
     # Coloring
     $<$<CXX_COMPILER_ID:GNU>:-fdiagnostics-color=always>
