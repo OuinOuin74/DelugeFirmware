@@ -256,4 +256,64 @@ void L2CacheDisable(void)
     L2C.REG1_CONTROL = 0x00000000uL; /* Disable L2 cache */
 }
 
+extern void v7_l1_dma_inv_range(uintptr_t start, uintptr_t end);
+extern void v7_l1_dma_flush_range(uintptr_t start, uintptr_t end);
+
+void v7_dma_flush_range(uintptr_t start, uintptr_t end)
+{
+    v7_l1_dma_flush_range(start, end);
+
+    if (L2C.REG1_CONTROL & 0x00000001uL)
+    {
+        uintptr_t addr = start & ~(uintptr_t)31u;
+        while (addr < end)
+        {
+            L2C.REG7_CLEAN_INV_PA = (uint32_t)addr;
+            addr += 32u;
+        }
+        L2C.REG7_CACHE_SYNC = 0uL;
+        while ((L2C.REG7_CACHE_SYNC & 0x00000001uL) != 0uL)
+        {
+        }
+        __asm__ volatile("dsb" ::: "memory");
+    }
+}
+
+void v7_dma_inv_range(uintptr_t start, uintptr_t end)
+{
+    if (L2C.REG1_CONTROL & 0x00000001uL)
+    {
+        uintptr_t l2Start = start;
+        uintptr_t l2End   = end;
+
+        if (l2Start & 31u)
+        {
+            l2Start &= ~(uintptr_t)31u;
+            v7_l1_dma_flush_range(l2Start, l2Start + 32u);
+            L2C.REG7_CLEAN_INV_PA = (uint32_t)l2Start;
+            l2Start += 32u;
+        }
+        if ((l2End & 31u) && (l2End > l2Start))
+        {
+            l2End &= ~(uintptr_t)31u;
+            v7_l1_dma_flush_range(l2End, l2End + 32u);
+            L2C.REG7_CLEAN_INV_PA = (uint32_t)l2End;
+        }
+
+        uintptr_t addr = l2Start;
+        while (addr < l2End)
+        {
+            L2C.REG7_INV_PA = (uint32_t)addr;
+            addr += 32u;
+        }
+        L2C.REG7_CACHE_SYNC = 0uL;
+        while ((L2C.REG7_CACHE_SYNC & 0x00000001uL) != 0uL)
+        {
+        }
+        __asm__ volatile("dsb" ::: "memory");
+    }
+
+    v7_l1_dma_inv_range(start, end);
+}
+
 /* End of File */

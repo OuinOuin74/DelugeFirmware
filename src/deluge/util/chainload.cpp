@@ -21,6 +21,11 @@
 #include "RZA1/mtu/mtu.h"
 #include "definitions.h"
 
+extern "C" {
+#include "RZA1/cache/cache.h"
+#include "RZA1/system/iodefine.h"
+}
+
 extern uint32_t spareRenderingBuffer[][SSI_TX_BUFFER_NUM_SAMPLES];
 
 void chainload_from_buf(uint8_t* buffer, int buf_size) {
@@ -45,6 +50,17 @@ void chainload_from_buf(uint8_t* buffer, int buf_size) {
 	uint8_t* funcbuf = reinterpret_cast<uint8_t*>(spareRenderingBuffer);
 
 #if defined(__arm__)
+	// Clean & invalidate L1 D-cache and disable PL310 L2 cache cleanly before chainloading
+	L1_D_CacheWritebackFlushAll();
+	if (L2C.REG1_CONTROL & 0x00000001uL) {
+		L2C.REG7_CLEAN_INV_WAY = 0x000000FFuL;
+		while ((L2C.REG7_CLEAN_INV_WAY & 0x000000FFuL) != 0uL) {}
+		L2C.REG7_CACHE_SYNC = 0uL;
+		while ((L2C.REG7_CACHE_SYNC & 0x00000001uL) != 0uL) {}
+		L2CacheDisable();
+	}
+	asm volatile("dsb\n\tisb\n\t" ::: "memory");
+
 	// Jump to the chainloader
 	asm volatile("mov r0,%0\n\t"
 	             "mov r1,%1\n\t"

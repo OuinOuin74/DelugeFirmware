@@ -8,6 +8,11 @@ target_include_directories(NE10 PRIVATE
     modules
 )
 
+target_compile_options(NE10 PRIVATE
+    -marm
+    -finline-functions
+)
+
 target_sources(NE10 PRIVATE 
     common/NE10header.s
     common/NE10_mask_table.c

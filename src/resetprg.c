@@ -54,9 +54,11 @@
 #include "RZA1/system/r_typedefs.h"
 
 #include "RZA1/bsc/bsc_userdef.h" //sdram init
+#include "RZA1/cache/cache.h"
 #include "RZA1/compiler/asm/inc/asm.h"
 #include "RZA1/gpio/gpio.h"
 #include "RZA1/stb/stb.h"
+#include "RZA1/system/iodefine.h"
 #include "RZA1/uart/sio_char.h" // IWYU pragma: keep false positive, needed for R_INTC_Init
 #include "definitions.h"        // IWYU pragma: keep false positive, needed for memory limits
 #include "deluge/deluge.h"
@@ -72,7 +74,6 @@
 #define HAVE_CALL_INDIRECT
 #endif
 
-extern int R_CACHE_L1Init(void);
 extern void v7_dma_flush_range(uintptr_t start, uintptr_t end);
 
 extern void __libc_init_array(void);
@@ -176,6 +177,22 @@ void resetprg(void) {
 	setPinMux(2, 6, 1); // RD/!WR
 
 	R_INTC_Init(); // Set up interrupt controller
+
+	// Initialize and enable the 128 KB PL310 L2 cache (with I/D prefetch) BEFORE enabling L1 cache,
+	// as required by the ARM PL310 TRM and RZ/A1 Hardware Manual.
+	if (L2C.REG1_CONTROL & 0x00000001uL) {
+		L2C.REG7_CLEAN_INV_WAY = 0x000000FFuL;
+		while ((L2C.REG7_CLEAN_INV_WAY & 0x000000FFuL) != 0uL) {}
+		L2C.REG7_CACHE_SYNC = 0uL;
+		while ((L2C.REG7_CACHE_SYNC & 0x00000001uL) != 0uL) {}
+	}
+	L2CacheDisable();
+	L2C.REG1_AUX_CONTROL |= (1uL << 28) | (1uL << 29);
+	L2CacheFlushAll();
+	L2C.REG7_CACHE_SYNC = 0uL;
+	while ((L2C.REG7_CACHE_SYNC & 0x00000001uL) != 0uL) {}
+	L2CacheEnable();
+	__asm__ volatile("dsb\n\tisb\n\t" ::: "memory");
 
 	R_CACHE_L1Init(); // Makes everything go about 1000x faster
 
