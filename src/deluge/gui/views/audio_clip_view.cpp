@@ -86,7 +86,7 @@ void AudioClipView::focusRegained() {
 	view.setActiveModControllableTimelineCounter(getCurrentClip());
 
 	if (display->have7SEG()) {
-		view.displayOutputName(getCurrentOutput(), false);
+		view.displayOutputName(getCurrentOutput(), false, getCurrentClip());
 	}
 #ifdef currentClipStatusButtonX
 	view.drawCurrentClipPad(getCurrentClip());
@@ -94,7 +94,7 @@ void AudioClipView::focusRegained() {
 }
 
 void AudioClipView::renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]) {
-	view.displayOutputName(getCurrentOutput(), false);
+	view.displayOutputName(getCurrentOutput(), false, getCurrentClip());
 }
 
 bool AudioClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],

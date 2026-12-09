@@ -99,13 +99,13 @@ void InstrumentClipMinder::selectEncoderAction(int32_t offset) {
 void InstrumentClipMinder::redrawNumericDisplay() {
 	if (display->have7SEG()) {
 		if (getCurrentUI()->toClipMinder()) { // Seems a redundant check now? Maybe? Or not?
-			view.displayOutputName(getCurrentOutput(), false);
+			view.displayOutputName(getCurrentOutput(), false, getCurrentClip());
 		}
 	}
 }
 
 void InstrumentClipMinder::renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]) {
-	view.displayOutputName(getCurrentOutput(), false);
+	view.displayOutputName(getCurrentOutput(), false, getCurrentClip());
 }
 
 // GCC is fine with 29 or 5 for the size, but does not like that it could be either

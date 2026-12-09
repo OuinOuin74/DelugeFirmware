@@ -2188,7 +2188,7 @@ void View::navigateThroughAudioOutputsForAudioClip(int32_t offset, AudioClip* cl
 		oldOutput->pickAnActiveClipIfPossible(modelStack, true);
 	}
 
-	displayOutputName(newOutput, doBlink);
+	displayOutputName(newOutput, doBlink, clip);
 	if (display->haveOLED()) {
 		deluge::hid::display::OLED::sendMainImage();
 	}
@@ -2400,7 +2400,7 @@ gotAnInstrument:
 			}
 		}
 
-		displayOutputName(newInstrument, doBlink);
+		displayOutputName(newInstrument, doBlink, clip);
 		if (display->haveOLED()) {
 			deluge::hid::display::OLED::sendMainImage();
 		}
@@ -2426,7 +2426,7 @@ gotAnInstrument:
 	else {
 
 		PresetNavigationResult results =
-		    loadInstrumentPresetUI.doPresetNavigation(offset, oldInstrument, availabilityRequirement, false);
+		    loadInstrumentPresetUI.doPresetNavigation(offset, oldInstrument, availabilityRequirement, false, clip);
 		if (results.error == Error::NO_ERROR_BUT_GET_OUT) {
 getOut:
 			display->removeWorkingAnimation();
@@ -2551,7 +2551,7 @@ bool View::changeOutputType(OutputType newOutputType, ModelStackWithTimelineCoun
 
 	// Do a redraw. Obviously the Clip is the same
 	setActiveModControllableTimelineCounter(clip);
-	displayOutputName(newInstrument, doBlink);
+	displayOutputName(newInstrument, doBlink, clip);
 	if (display->haveOLED()) {
 		deluge::hid::display::OLED::sendMainImage();
 	}

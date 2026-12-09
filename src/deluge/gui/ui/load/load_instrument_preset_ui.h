@@ -24,6 +24,7 @@
 #include "model/note/note_row.h"
 #include "processing/sound/sound_drum.h"
 
+class Clip;
 class Instrument;
 class InstrumentClip;
 class Output;
@@ -54,7 +55,8 @@ public:
 	ReturnOfConfirmPresetOrNextUnlaunchedOne confirmPresetOrNextUnlaunchedOne(OutputType outputType, String* searchName,
 	                                                                          Availability availabilityRequirement);
 	PresetNavigationResult doPresetNavigation(int32_t offset, Instrument* oldInstrument,
-	                                          Availability availabilityRequirement, bool doBlink);
+	                                          Availability availabilityRequirement, bool doBlink,
+	                                          Clip* displayClip = nullptr);
 	void setupLoadInstrument(OutputType newOutputType, Instrument* instrumentToReplace_,
 	                         InstrumentClip* instrumentClipToLoadFor_) {
 		Browser::outputTypeToLoad = newOutputType;

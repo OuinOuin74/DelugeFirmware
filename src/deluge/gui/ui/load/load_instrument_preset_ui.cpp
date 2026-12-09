@@ -1384,7 +1384,8 @@ needToGrabLeftmostButHaveToReadFirst:
 /// Caller must call emptyFileItems() at some point after calling this function - unless an error is returned
 /// Caller must remove OLED working animation after calling this too.
 PresetNavigationResult LoadInstrumentPresetUI::doPresetNavigation(int32_t offset, Instrument* oldInstrument,
-                                                                  Availability availabilityRequirement, bool doBlink) {
+                                                                  Availability availabilityRequirement, bool doBlink,
+                                                                  Clip* displayClip) {
 
 	AudioEngine::logAction("doPresetNavigation");
 
@@ -1529,7 +1530,7 @@ doneMoving:
 	bool isHibernating = toReturn.fileItem->instrument && !toReturn.fileItem->instrumentAlreadyInSong;
 
 	if (toReturn.fileItem->instrument) {
-		view.displayOutputName(toReturn.fileItem->instrument, doBlink);
+		view.displayOutputName(toReturn.fileItem->instrument, doBlink, displayClip);
 	}
 	else {
 		toReturn.error = toReturn.fileItem->getDisplayNameWithoutExtension(&newName);
@@ -1540,7 +1541,7 @@ doneMoving:
 		if (toReturn.error != Error::NONE) {
 			goto emptyFileItemsAndReturn;
 		}
-		view.drawOutputNameFromDetails(outputType, 0, 0, newName.get(), false, doBlink);
+		view.drawOutputNameFromDetails(outputType, 0, 0, newName.get(), false, doBlink, displayClip);
 	}
 
 	if (display->haveOLED()) {

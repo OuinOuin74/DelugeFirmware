@@ -321,7 +321,7 @@ public:
 	int32_t getLastProcessedPos();
 	void setParamsInAutomationMode(bool newState);
 	bool shouldOldOutputBeReplaced(Clip* clip, Availability* availabilityRequirement = NULL);
-	Output* navigateThroughPresetsForInstrument(Output* output, int32_t offset);
+	Output* navigateThroughPresetsForInstrument(Output* output, int32_t offset, Clip* displayClip = nullptr);
 	void instrumentSwapped(Instrument* newInstrument);
 	Instrument* changeOutputType(Instrument* oldInstrument, OutputType newOutputType);
 	AudioOutput* getFirstAudioOutput();
