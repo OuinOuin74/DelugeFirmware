@@ -53,23 +53,17 @@ void MemoryRegion::setup(void* emptySpacesMemory, int32_t emptySpacesMemorySize,
 }
 
 uint32_t MemoryRegion::padSize(uint32_t requiredSize) {
-	if (requiredSize < minAlign) {
-		requiredSize = minAlign;
+	if (requiredSize <= minAlign) {
+		return minAlign;
 	}
-	else {
-		int extraSize = 0;
-		while (requiredSize > maxAlign) {
-			extraSize += maxAlign;
-			requiredSize -= maxAlign;
-		}
-		// if it's not a power of 2 go up to the next power of 2
-		if (!((requiredSize & (requiredSize - 1)) == 0)) {
-			int magnitude = 32 - clz(requiredSize);
-			requiredSize = 1 << magnitude;
-		}
-		requiredSize += extraSize;
+	uint32_t extraSize = (requiredSize - 1u) & ~(uint32_t)(maxAlign - 1);
+	requiredSize -= extraSize;
+	// Round sub-maxAlign remainder up to next power of 2
+	if ((requiredSize & (requiredSize - 1u)) != 0) {
+		uint32_t magnitude = 32u - clz(requiredSize);
+		requiredSize = 1u << magnitude;
 	}
-	return requiredSize;
+	return requiredSize + extraSize;
 }
 
 bool seenYet = false;
@@ -575,6 +569,8 @@ NeighbouringMemoryGrabAttemptResult MemoryRegion::attemptToGrabNeighbouringMemor
 	toReturn.amountsExtended[0] = 0;
 	toReturn.amountsExtended[1] = 0;
 
+	uint32_t originalHeaderType = *(uint32_t*)((char*)originalSpaceAddress - 4) & SPACE_TYPE_MASK;
+
 	// Go through twice - once not actually grabbing but just exploring, and then a second time actually grabbing
 	for (int32_t actuallyGrabbing = 0; actuallyGrabbing < 2; actuallyGrabbing++) {
 
@@ -713,17 +709,35 @@ tryNotStealingFirst:
 		// If haven't even got min amount...
 		if (amountOfExtraSpaceFoundSoFar < minAmountToExtend) {
 
-			// If we somehow grabbed without finding min amount, then that shouldn't have happened!
-#if TEST_GENERAL_MEMORY_ALLOCATION
+			// If pass 2 failed mid-grab (e.g. a steal() shrank/freed memory), reconcile heap metadata before returning
 			if (actuallyGrabbing) {
+#if TEST_GENERAL_MEMORY_ALLOCATION
 				D_PRINTLN("grabbed extension without reaching min size"); // This happened recently!
 				if (originalSpaceNeedsStealing)
 					D_PRINTLN("during steal");
 				else
 					D_PRINTLN("during extend");
 				while (1) {}
-			}
 #endif
+				if (originalSpaceNeedsStealing) {
+					markSpaceAsEmpty(toReturn.address,
+					                 originalSpaceSize + toReturn.amountsExtended[0] + toReturn.amountsExtended[1],
+					                 true, true);
+				}
+				else {
+					uint32_t origAddr = (uint32_t)originalSpaceAddress;
+					uint32_t origHeaderVal = originalHeaderType | (uint32_t)originalSpaceSize;
+					*(uint32_t*)(origAddr - 4) = origHeaderVal;
+					*(uint32_t*)(origAddr + originalSpaceSize) = origHeaderVal;
+					if (toReturn.amountsExtended[1] >= 8) {
+						markSpaceAsEmpty(toReturn.address, toReturn.amountsExtended[1] - 8, true, false);
+					}
+					if (toReturn.amountsExtended[0] >= 8) {
+						markSpaceAsEmpty(origAddr + originalSpaceSize + 8, toReturn.amountsExtended[0] - 8, false,
+						                 true);
+					}
+				}
+			}
 			// Anyway yup we didn't find enough memory
 			toReturn.address = 0;
 			toReturn.longestRunFound = originalSpaceSize + amountOfExtraSpaceFoundSoFar;

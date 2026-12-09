@@ -1408,10 +1408,10 @@ void AudioFileManager::removeReasonFromCluster(Cluster* cluster, char const* err
 			FREEZE_WITH_ERROR("E364");
 		}
 
-		// If it's still in the load queue, remove it from there. (We know that it isn't in the process of being loaded
-		// right now because that would have added a "reason", so we wouldn't be here.)
-		// also do this on song swap
-		if (loadingQueue.removeIfPresent(cluster) || deletingSong) {
+		// If it's still in the load queue, unloaded (e.g. failed read), or we're deleting the song,
+		// detach and recycle Sample clusters instead of placing unloaded/stale clusters in the stealable queue.
+		if (cluster->type == ClusterType::Sample && cluster->sample
+		    && (loadingQueue.removeIfPresent(cluster) || !cluster->loaded || deletingSong)) {
 
 			// Tell its Cluster to forget it exists
 			cluster->sample->clusters.getElement(cluster->clusterIndex)->cluster = NULL;

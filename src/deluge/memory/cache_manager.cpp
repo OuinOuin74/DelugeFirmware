@@ -42,8 +42,9 @@ uint32_t CacheManager::ReclaimMemory(MemoryRegion& region, int32_t totalSizeNeed
 		}
 
 		// If we already (more or less) know there isn't a long enough run, including neighbouring memory, in this
-		// queue, skip it.
+		// queue, skip it (still advance currentTraversalNo so lastTraversalNo - traversalNumberBeforeQueues == q).
 		if (longest_runs_[q] < totalSizeNeeded) {
+			currentTraversalNo++;
 			continue;
 		}
 

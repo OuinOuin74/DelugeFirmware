@@ -1203,8 +1203,10 @@ getValueNormalWay:
 				return -1;
 			}
 			edgeIndexes[REGION_EDGE_LEFT] += (int32_t)anyWrap;
-			// Theoretically we'd re-get the other edgeNode here - but in fact, if it already existed, we won't access
-			// it again anyway.
+			// Refresh cached left edge pointer because insertAtIndex may reallocate or shift nodes.memory
+			if (edgeNodes[REGION_EDGE_LEFT]) {
+				edgeNodes[REGION_EDGE_LEFT] = nodes.getElement(edgeIndexes[REGION_EDGE_LEFT]);
+			}
 		}
 
 		edgeNodes[REGION_EDGE_RIGHT] = nodes.getElement(edgeIndexes[REGION_EDGE_RIGHT]);

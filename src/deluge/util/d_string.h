@@ -63,7 +63,7 @@ public:
 	bool equals(char const* otherChars);
 	bool equalsCaseIrrespective(char const* otherChars);
 
-	inline bool contains(const char* otherChars) { return strstr(stringMemory, otherChars) != NULL; }
+	inline bool contains(const char* otherChars) { return strstr(get(), otherChars) != NULL; }
 	inline bool equals(String* otherString) {
 		if (stringMemory == otherString->stringMemory) {
 			return true; // Works if both lengths are 0, too
@@ -107,8 +107,19 @@ class StringBuf {
 public:
 	StringBuf(char* buf, size_t capacity) : capacity_(capacity), buf_(buf) { buf_[0] = 0; }
 
-	void append(const char* str) { ::strncat(buf_, str, capacity_ - size() - 1); }
-	void append(char c) { ::strncat(buf_, &c, 1); }
+	void append(const char* str) {
+		size_t len = size();
+		if (len + 1 < capacity_) {
+			::strncat(buf_ + len, str, capacity_ - len - 1);
+		}
+	}
+	void append(char c) {
+		size_t len = size();
+		if (len + 1 < capacity_) {
+			buf_[len] = c;
+			buf_[len + 1] = '\0';
+		}
+	}
 	void clear() { buf_[0] = 0; }
 
 	// TODO: Validate buffer size. This will overflow

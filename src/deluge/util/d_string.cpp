@@ -124,6 +124,9 @@ doCopy:
 // This one can't fail!
 void String::set(String* otherString) {
 	char* sm = otherString->stringMemory;
+	if (stringMemory == sm) {
+		return;
+	}
 #if ALPHA_OR_BETA_VERSION
 	// if the other string has memory and it's not in the non audio region
 	if (sm != nullptr) {
@@ -222,7 +225,6 @@ Error String::concatenateAtPos(char const* newChars, int32_t pos, int32_t newCha
 	// If additional reasons, we definitely have to allocate afresh
 	if (oldNumReasons > 1) {
 		deallocateAfter = false;
-		setNumReasons(oldNumReasons - 1);
 		goto allocateNewMemory;
 	}
 
@@ -262,6 +264,10 @@ allocateNewMemory:
 
 			if (deallocateAfter) {
 				delugeDealloc(stringMemory - 4);
+			}
+			else {
+				// Decrement shared refcount only after the replacement allocation succeeded
+				setNumReasons(oldNumReasons - 1);
 			}
 			stringMemory = newStringMemory;
 			setNumReasons(1);

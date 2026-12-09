@@ -46,6 +46,8 @@ extern uint8_t currentlyAccessingCard;
 #define MAX_FILE_SIZE_MAGNITUDE 32
 
 SampleRecorder::SampleRecorder() {
+	sample = NULL;
+	keepingReasonsForFirstClusters = false;
 	allowFileAlterationAfter = false;
 	autoDeleteWhenDone = false;
 	currentRecordCluster = NULL;
@@ -137,8 +139,10 @@ Error SampleRecorder::setup(int32_t newNumChannels, AudioInputChannel newMode, b
 	Error error = sample->initialize(1);
 	if (error != Error::NONE) {
 gotError:
+		sample->removeReason("E400");
 		sample->~Sample();
 		delugeDealloc(sampleMemory);
+		sample = NULL;
 		return error;
 	}
 
@@ -334,6 +338,10 @@ aborted:
 
 			if (haveAddedSampleToArray) { // We only add it to the array when the file is created.
 				audioFileManager.deleteUnusedAudioFileFromMemoryIndexUnknown(sample);
+			}
+			else {
+				sample->~Sample();
+				delugeDealloc(sample);
 			}
 
 			sample = NULL; // So we don't try to detach it again when we're destructed

@@ -466,9 +466,11 @@ void PatchCableSet::deletePatchCable(ModelStackWithParamCollection const* modelS
 	setupPatching(modelStack);
 
 	// The to-be-deleted cable now exists in the "unusable" section of the list of cables. Find it
-	for (int32_t c = numUsablePatchCables; c < numPatchCables - 1; c++) {
-		if (patchCables[c].destinationParamDescriptor.isNull()) {
-			memcpy(&patchCables[c], &patchCables[numPatchCables - 1], sizeof(PatchCable));
+	for (int32_t i = numUsablePatchCables; i < numPatchCables - 1; i++) {
+		if (patchCables[i].destinationParamDescriptor.isNull()) {
+			memcpy(&patchCables[i], &patchCables[numPatchCables - 1], sizeof(PatchCable));
+			// Reset vacated tail slot so ~PatchCableSet() / initAmount() cannot double-free moved AutoParam::nodes
+			patchCables[numPatchCables - 1].param.init();
 			break;
 		}
 	}
@@ -535,7 +537,8 @@ int32_t PatchCableSet::getModifiedPatchCableAmount(int32_t c, int32_t p) {
 
 // No need to supply Sound if you don't need setupPatching() to be called now (cos you're gonna call it later)
 void PatchCableSet::removeAllPatchingToParam(ModelStackWithParamCollection* modelStack, uint8_t p) {
-	for (int32_t c = 0; c < numPatchCables; c++) {
+	// Iterate backwards because deletePatchCable() compacts/reorders patchCables[]
+	for (int32_t c = numPatchCables - 1; c >= 0; c--) {
 		if (patchCables[c].destinationParamDescriptor.getJustTheParam()
 		    == p) { // May as well remove any range-adjusting cables too
 			deletePatchCable(modelStack, c);

@@ -61,7 +61,9 @@ namespace params = deluge::modulation::params;
 // This is supported by GCC and other compilers should error (not warn), so turn off for this file
 #pragma GCC diagnostic ignored "-Winvalid-offsetof"
 
-PLACE_INTERNAL_FRUNK int32_t spareRenderingBuffer[4][SSI_TX_BUFFER_NUM_SAMPLES]
+// Slots 0..1: oscBuffer (mono/stereo), Slots 2..3: renderBuffer / FM / RingMod,
+// Slots 4..5: VoiceSample stereo timestretch cache tempBuffer (avoids aliasing slots 0..3)
+PLACE_INTERNAL_FRUNK int32_t spareRenderingBuffer[6][SSI_TX_BUFFER_NUM_SAMPLES]
     __attribute__((aligned(CACHE_LINE_SIZE)));
 
 PLACE_INTERNAL_FRUNK int32_t oscSyncRenderingBuffer[SSI_TX_BUFFER_NUM_SAMPLES + 4]

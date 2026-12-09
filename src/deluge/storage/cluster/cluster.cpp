@@ -74,7 +74,8 @@ void Cluster::convertDataIfNecessary() {
 			if (clusterIndex == sample->getFirstClusterIndexWithNoAudioData() - 1) {
 				uint32_t endAtBytePos = sample->audioDataStartPosBytes + sample->audioDataLengthBytes;
 				uint32_t endAtPosWithinCluster = endAtBytePos & (audioFileManager.clusterSize - 1);
-				endPos = &data[endAtPosWithinCluster];
+				endPos = (endAtPosWithinCluster == 0) ? &data[audioFileManager.clusterSize - 2]
+				                                      : &data[endAtPosWithinCluster];
 			}
 			else {
 				endPos = &data[audioFileManager.clusterSize - 2];
@@ -117,7 +118,8 @@ void Cluster::convertDataIfNecessary() {
 			if (clusterIndex == sample->getFirstClusterIndexWithNoAudioData() - 1) {
 				uint32_t endAtBytePos = sample->audioDataStartPosBytes + sample->audioDataLengthBytes;
 				uint32_t endAtPosWithinCluster = endAtBytePos & (audioFileManager.clusterSize - 1);
-				endPos = (int32_t*)&data[endAtPosWithinCluster];
+				endPos = (endAtPosWithinCluster == 0) ? (int32_t*)&data[audioFileManager.clusterSize - 3]
+				                                      : (int32_t*)&data[endAtPosWithinCluster];
 			}
 			else {
 				endPos = (int32_t*)&data[audioFileManager.clusterSize - 3];

@@ -527,13 +527,19 @@ tryAgain:
 		if (getRandom255() < 10)
 			goto getBrandNewMemory;
 #endif
-		GeneralMemoryAllocator::get().extend(memoryAllocationStart, (newNum)*elementSize - allocatedSize,
-		                                     (newNum + numExtraSpacesToAllocate) * elementSize - allocatedSize,
+		uint32_t minBytesNeeded = (uint32_t)newNum * elementSize + extraSpaceLeft;
+		uint32_t idealBytesNeeded = (uint32_t)(newNum + numExtraSpacesToAllocate) * elementSize + extraSpaceLeft;
+		uint32_t minAmountToExtend = (minBytesNeeded > allocatedSize) ? (minBytesNeeded - allocatedSize) : elementSize;
+		uint32_t idealAmountToExtend =
+		    (idealBytesNeeded > allocatedSize) ? (idealBytesNeeded - allocatedSize) : minAmountToExtend;
+		GeneralMemoryAllocator::get().extend(memoryAllocationStart, minAmountToExtend, idealAmountToExtend,
 		                                     &amountExtendedLeft, &amountExtendedRight);
 
 		// If successfully extended...
 		if (amountExtendedLeft || amountExtendedRight) {
 			memoryAllocationStart = (char* __restrict__)memoryAllocationStart - amountExtendedLeft;
+			// Keep fallback pointer aligned with the shifted heap block header in case a later alloc fails
+			oldMemoryAllocationStart = memoryAllocationStart;
 			goto tryAgain;
 		}
 

@@ -1123,7 +1123,7 @@ readNonTimestretched:
 			int32_t* timeStretchResultWritePos;
 			int32_t numChannelsInTimeStretchResult;
 
-			int32_t* const tempBuffer = spareRenderingBuffer[1];
+			int32_t* const tempBuffer = spareRenderingBuffer[4];
 
 			if (cache) { // If writing cache...
 
