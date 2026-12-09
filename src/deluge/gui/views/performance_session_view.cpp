@@ -501,6 +501,8 @@ void PerformanceSessionView::renderViewDisplay() {
 			                                              deluge::hid::display::OLED::oledMainImage[0],
 			                                              OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
 
+			deluge::hid::display::OLED::drawBatteryIndicator(OLED_MAIN_TOPMOST_PIXEL + 3, 56, false);
+
 			deluge::hid::display::OLED::sendMainImage();
 		}
 		else {

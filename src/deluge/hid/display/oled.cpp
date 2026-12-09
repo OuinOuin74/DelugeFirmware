@@ -42,6 +42,8 @@ extern void v7_dma_flush_range(uint32_t start, uint32_t end);
 }
 
 extern uint8_t usbInitializationPeriodComplete;
+extern uint16_t batteryMV;
+extern bool batteryMVValid;
 
 namespace deluge::hid::display {
 
@@ -111,6 +113,80 @@ const uint8_t OLED::metronomeIcon[] = {
 };
 
 static bool permanentPopupPresent = false;
+static int32_t batteryIndicatorYPos = -1;
+static int32_t batteryIndicatorMaxX = 0;
+static int32_t lastCommittedBatteryMV = -1;
+static int8_t displayedBatteryPercent = -1;
+static bool displayedBatteryCharging = false;
+
+namespace {
+constexpr int32_t kBatteryIconWidth = 10;
+constexpr int32_t kBatteryIconGap = 2;
+constexpr uint16_t kExternalPowerEnterMV = 4300;
+constexpr uint16_t kExternalPowerExitMV = 4230;
+constexpr int32_t kBatteryDeadbandMV = 20;
+
+int8_t batteryMVToPercent(uint16_t mv) {
+	// Piecewise-linear Li-ion 18650 discharge curve under Deluge load (~400 mA),
+	// aligned with Deluge's hardware LED thresholds (3200 mV solid red, 2900 mV blinking).
+	struct VoltagePoint {
+		uint16_t mv;
+		int8_t pct;
+	};
+	static constexpr VoltagePoint kCurve[] = {
+	    {4120, 100}, {4000, 90}, {3900, 80}, {3800, 68}, {3700, 52}, {3600, 36},
+	    {3500, 24},  {3350, 15}, {3200, 10}, {2900, 3},  {2750, 0},
+	};
+	if (mv >= kCurve[0].mv) {
+		return 100;
+	}
+	constexpr size_t kNumPoints = sizeof(kCurve) / sizeof(kCurve[0]);
+	for (size_t i = 0; i + 1 < kNumPoints; ++i) {
+		if (mv >= kCurve[i + 1].mv) {
+			int32_t dv = kCurve[i].mv - kCurve[i + 1].mv;
+			int32_t dp = kCurve[i].pct - kCurve[i + 1].pct;
+			int32_t num = static_cast<int32_t>(mv - kCurve[i + 1].mv) * dp + (dv >> 1);
+			return static_cast<int8_t>(kCurve[i + 1].pct + num / dv);
+		}
+	}
+	return 0;
+}
+
+bool refreshBatteryState() {
+	if (!batteryMVValid) {
+		return false;
+	}
+	bool nextCharging = displayedBatteryCharging ? (batteryMV > kExternalPowerExitMV)
+	                                             : (batteryMV >= kExternalPowerEnterMV);
+	if (displayedBatteryPercent < 0) {
+		displayedBatteryCharging = nextCharging;
+		displayedBatteryPercent = batteryMVToPercent(batteryMV);
+		lastCommittedBatteryMV = batteryMV;
+		return true;
+	}
+	if (nextCharging != displayedBatteryCharging) {
+		displayedBatteryCharging = nextCharging;
+		displayedBatteryPercent = batteryMVToPercent(batteryMV);
+		lastCommittedBatteryMV = batteryMV;
+		return true;
+	}
+	if (!nextCharging) {
+		int32_t deltaMV = static_cast<int32_t>(batteryMV) - lastCommittedBatteryMV;
+		if (deltaMV < 0) {
+			deltaMV = -deltaMV;
+		}
+		if (deltaMV >= kBatteryDeadbandMV) {
+			int8_t nextPercent = batteryMVToPercent(batteryMV);
+			lastCommittedBatteryMV = batteryMV;
+			if (nextPercent != displayedBatteryPercent) {
+				displayedBatteryPercent = nextPercent;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+} // namespace
 
 #if ENABLE_TEXT_OUTPUT
 uint16_t renderStartTime;
@@ -122,6 +198,8 @@ void OLED::clearMainImage() {
 #endif
 
 	permanentPopupPresent = false;
+	batteryIndicatorYPos = -1;
+	batteryIndicatorMaxX = 0;
 	stopBlink();
 	stopScrollingAnimation();
 	memset(oledMainImage, 0,
@@ -510,6 +588,8 @@ void OLED::drawChar(uint8_t theChar, int32_t pixelX, int32_t pixelY, uint8_t* im
 }
 
 void OLED::drawScreenTitle(std::string_view title) {
+	batteryIndicatorYPos = -1;
+	batteryIndicatorMaxX = 0;
 	int32_t extraY = (OLED_MAIN_HEIGHT_PIXELS == 64) ? 0 : 1;
 
 	int32_t startY = extraY + OLED_MAIN_TOPMOST_PIXEL;
@@ -518,6 +598,100 @@ void OLED::drawScreenTitle(std::string_view title) {
 	                 kTextTitleSizeY);
 	OLED::drawHorizontalLine(extraY + 11 + OLED_MAIN_TOPMOST_PIXEL, 0, OLED_MAIN_WIDTH_PIXELS - 1,
 	                         &OLED::oledMainImage[0]);
+}
+
+void OLED::drawBatteryIndicator(int32_t yPos, int32_t maxRightX, bool clearArea) {
+	if (maxRightX <= 0) {
+		batteryIndicatorYPos = -1;
+		batteryIndicatorMaxX = 0;
+		return;
+	}
+
+	batteryIndicatorYPos = yPos;
+	batteryIndicatorMaxX = maxRightX;
+
+	if (!batteryMVValid) {
+		return;
+	}
+	if (displayedBatteryPercent < 0) {
+		refreshBatteryState();
+	}
+
+	if (clearArea) {
+		clearAreaExact(0, yPos, maxRightX - 1, yPos + kTextSpacingY - 1, oledMainImage);
+	}
+
+	char text[8];
+	int32_t textLen = 0;
+	int32_t textPixelWidth = 0;
+
+	if (displayedBatteryCharging) {
+		text[0] = 'C';
+		text[1] = 'H';
+		text[2] = 'G';
+		text[3] = '\0';
+		textLen = 3;
+		textPixelWidth = textLen * kTextSpacingX;
+	}
+	else {
+		intToString(displayedBatteryPercent, text);
+		textLen = static_cast<int32_t>(strlen(text));
+		text[textLen++] = '%';
+		text[textLen] = '\0';
+		// '%' glyph in font_apple is 7 px wide (1 px wider than kTextSpacingX)
+		textPixelWidth = textLen * kTextSpacingX + 1;
+	}
+
+	int32_t fullWidth = kBatteryIconWidth + kBatteryIconGap + textPixelWidth;
+	if (fullWidth <= maxRightX) {
+		uint8_t icon[kBatteryIconWidth];
+		icon[0] = 0b11111110; // Left wall (rows 1..7)
+		icon[1] = 0b10000010; // Top/bottom wall + inner dark margin
+		if (displayedBatteryCharging) {
+			// Horizontal lightning bolt inside shell (rows 3..5)
+			icon[2] = 0b10010010;
+			icon[3] = 0b10110010;
+			icon[4] = 0b10111010;
+			icon[5] = 0b10011010;
+			icon[6] = 0b10010010;
+		}
+		else {
+			int32_t numBars = (displayedBatteryPercent + 10) / 20;
+			if (numBars < 0) {
+				numBars = 0;
+			}
+			else if (numBars > 5) {
+				numBars = 5;
+			}
+			for (int32_t b = 0; b < 5; ++b) {
+				icon[2 + b] = (b < numBars) ? 0b10111010 : 0b10000010;
+			}
+		}
+		icon[7] = 0b10000010; // Top/bottom wall + inner dark margin
+		icon[8] = 0b11111110; // Right wall (rows 1..7)
+		icon[9] = 0b00111000; // Positive terminal nub (rows 3..5)
+
+		drawGraphicMultiLine(icon, 0, yPos, kBatteryIconWidth, oledMainImage[0]);
+		drawStringFixedLength(text, textLen, kBatteryIconWidth + kBatteryIconGap, yPos, oledMainImage[0],
+		                      OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
+	}
+	else if (textPixelWidth <= maxRightX) {
+		drawStringFixedLength(text, textLen, 0, yPos, oledMainImage[0], OLED_MAIN_WIDTH_PIXELS, kTextSpacingX,
+		                      kTextSpacingY);
+	}
+}
+
+void OLED::updateBatteryDisplayIfNeeded() {
+	if (!refreshBatteryState()) {
+		return;
+	}
+	if (batteryIndicatorYPos < 0 || permanentPopupPresent || workingAnimationText != nullptr) {
+		return;
+	}
+	drawBatteryIndicator(batteryIndicatorYPos, batteryIndicatorMaxX, true);
+	if (!isPopupPresent()) {
+		sendMainImage();
+	}
 }
 
 int32_t oledPopupWidth = 0; // If 0, means popup isn't present / active.
@@ -832,6 +1006,8 @@ lookAtNextSpace:
 
 void OLED::drawPermanentPopupLookingText(char const* text) {
 	permanentPopupPresent = true;
+	batteryIndicatorYPos = -1;
+	batteryIndicatorMaxX = 0;
 	TextLineBreakdown textLineBreakdown;
 	textLineBreakdown.maxCharsPerLine = 19;
 

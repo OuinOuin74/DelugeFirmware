@@ -2022,6 +2022,10 @@ void View::drawOutputNameFromDetails(OutputType outputType, int32_t channel, int
 		deluge::hid::display::OLED::drawStringCentred(outputTypeText, yPos,
 		                                              deluge::hid::display::OLED::oledMainImage[0],
 		                                              OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
+
+		int32_t outputTypeStartX =
+		    (OLED_MAIN_WIDTH_PIXELS - (static_cast<int32_t>(strlen(outputTypeText)) * kTextSpacingX)) >> 1;
+		deluge::hid::display::OLED::drawBatteryIndicator(yPos, outputTypeStartX - 2, false);
 	}
 
 	char buffer[12];

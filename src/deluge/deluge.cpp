@@ -105,6 +105,8 @@ uint32_t timeNextGraphicsTick = 0;
 int32_t voltageReadingLastTime = 65535 * 3300;
 uint8_t batteryCurrentRegion = 2;
 uint16_t batteryMV;
+bool batteryMVValid = false;
+static bool batteryADCInitialized = false;
 bool batteryLEDState = false;
 
 void batteryLEDBlink() {
@@ -154,16 +156,27 @@ void inputRoutine() {
 
 	if (ADC.ADCSR & (1 << 15)) {
 		int32_t numericReading = ADC.ADDRF;
-		// Apply LPF
+		// Apply LPF (seed directly on the first valid conversion so boot voltage is immediate)
 		int32_t voltageReading = numericReading * 3300;
-		int32_t distanceToGo = voltageReading - voltageReadingLastTime;
-		voltageReadingLastTime += distanceToGo >> 4;
+		if (!batteryADCInitialized) {
+			voltageReadingLastTime = voltageReading;
+			batteryADCInitialized = true;
+			batteryMVValid = true;
+		}
+		else {
+			int32_t distanceToGo = voltageReading - voltageReadingLastTime;
+			voltageReadingLastTime += distanceToGo >> 4;
+		}
 
 		// We only >> by 15 so that we intentionally double the value, because the incoming voltage is halved by a
 		// resistive divider already
 		batteryMV = (voltageReadingLastTime) >> 15;
 		// D_PRINT("batt mV: ");
 		// D_PRINTLN(batteryMV);
+
+		if (display && display->haveOLED()) {
+			deluge::hid::display::OLED::updateBatteryDisplayIfNeeded();
+		}
 
 		// See if we've reached threshold to change verdict on battery level
 

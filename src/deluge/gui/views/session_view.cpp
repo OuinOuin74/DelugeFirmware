@@ -1835,6 +1835,9 @@ void SessionView::renderViewDisplay(char const* viewString) {
 		playbackHandler.getTempoStringForOLED(lastDisplayedTempo, tempoBPM);
 		displayTempoBPM(tempoBPM, false);
 
+		// Top-left: battery icon + percentage / CHG (opposite the tempo)
+		deluge::hid::display::OLED::drawBatteryIndicator(OLED_MAIN_TOPMOST_PIXEL + 3, 56, false);
+
 		// Middle: current song name (or UNSAVED), centered in title font with horizontal scroll if wide
 #if OLED_MAIN_HEIGHT_PIXELS == 64
 		int32_t yPos = OLED_MAIN_TOPMOST_PIXEL + 30;

@@ -1150,6 +1150,13 @@ ActionResult SoundEditor::padAction(int32_t x, int32_t y, int32_t on) {
 				display->displayPopup(buffer);
 				return ActionResult::DEALT_WITH;
 			}
+
+			else if (x == 12) {
+				intToString(batteryMV, buffer);
+				strcat(buffer, " mV");
+				display->displayPopup(buffer);
+				return ActionResult::DEALT_WITH;
+			}
 		}
 
 		// used in performanceSessionView to ignore pad presses when you just exited soundEditor

@@ -60,6 +60,8 @@ public:
 	static void drawGraphicMultiLine(uint8_t const* graphic, int32_t startX, int32_t startY, int32_t width,
 	                                 uint8_t* image, int32_t height = 8, int32_t numBytesTall = 1);
 	static void drawScreenTitle(std::string_view text);
+	static void drawBatteryIndicator(int32_t yPos, int32_t maxRightX, bool clearArea = false);
+	static void updateBatteryDisplayIfNeeded();
 
 	static void setupBlink(int32_t minX, int32_t width, int32_t minY, int32_t maxY, bool shouldBlinkImmediately);
 	static void stopBlink();
