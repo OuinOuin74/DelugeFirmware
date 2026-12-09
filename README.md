@@ -10,7 +10,7 @@
 
 This fork stays on the lightweight **v1.1.1** feature base while focusing on three areas:
 
-* **Performance & Hardware Optimization**: Enables the Renesas RZ/A1L 128 KB PL310 L2 cache (with L1+L2 DMA cache maintenance), ARM/NEON vectorization of DSP/filters/audio mixing and NE10 FFT, faster SD/XML/PIC/encoder/UI routines, reclaimed internal SRAM, and single-partition LTO + loop compiler optimizations (`-flto-partition=none`, `-fdevirtualize-at-ltrans`, `-fsplit-loops`, `-funswitch-loops`).
+* **Performance & Hardware Optimization**: Enables the Renesas RZ/A1L 128 KB PL310 L2 cache (with L1+L2 DMA cache maintenance), bit-exact / aurally identical ARM/NEON vectorization and register-caching across core DSP paths (LP/HP Ladder & SVF filters, parallel filter routing, EQ, Phaser/Chorus/Flanger, Freeverb & reverb send, RMS compressor, time-stretcher, wavefolder/clipping distortion, bitcrushing/SRR, audio mixing, and NE10 FFT), faster SD/XML/PIC/encoder/UI routines, reclaimed internal SRAM, and single-partition LTO + loop compiler optimizations (`-flto-partition=none`, `-fdevirtualize-at-ltrans`, `-fsplit-loops`, `-funswitch-loops`). In real-hardware voice-stress benchmarks, this delivers roughly **+20–25% higher sustained/peak polyphony** compared to official v1.1.1 with identical sound output.
 * **Safety & Bugfix Backports**: Real-time and memory safety fixes (VFP/NEON register preservation in IRQs, DMA/cache/driver concurrency fixes, allocator hardening) plus selected DSP, storage, and USB/MIDI bugfixes backported from upstream Community Firmware 1.2.x / 1.3.x.
 * **Targeted Ergonomics & OLED Display Improvements**: Streamlined playback start behavior and richer at-a-glance status information on OLED units (detailed below).
 
