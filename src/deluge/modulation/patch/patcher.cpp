@@ -194,17 +194,18 @@ inline void Patcher::cableToLinearParam(int32_t sourceValue, int32_t cableStreng
 	*runningTotalCombination = lshiftAndSaturate<3>(preLimits);
 }
 
+// Exp param cable combinations saturate rather than wrap to avoid sudden min<->max jumps mid-note.
 inline void Patcher::cableToExpParamWithoutRangeAdjustment(int32_t sourceValue, int32_t cableStrength,
                                                            int32_t* runningTotalCombination) {
 	int32_t scaledSource = multiply_32x32_rshift32(sourceValue, cableStrength);
-	*runningTotalCombination += scaledSource;
+	*runningTotalCombination = add_saturation(*runningTotalCombination, scaledSource);
 }
 
 inline void Patcher::cableToExpParam(int32_t sourceValue, int32_t cableStrength, int32_t* runningTotalCombination,
                                      PatchCable* patchCable) {
 	int32_t scaledSource = multiply_32x32_rshift32(sourceValue, cableStrength);
 	applyRangeAdjustment(&scaledSource, patchCable);
-	*runningTotalCombination += scaledSource;
+	*runningTotalCombination = add_saturation(*runningTotalCombination, scaledSource);
 }
 
 inline int32_t Patcher::combineCablesLinearForRangeParam(Destination const* destination, PatchCableSet* patchCableSet) {
@@ -310,7 +311,7 @@ inline int32_t Patcher::combineCablesExp(Destination const* destination, uint32_
 		// "hybrid" ones, and probably in a perfect world I would have made the other ones behave the same way. But I
 		// can't break users' songs.
 		if (p == params::LOCAL_OSC_A_WAVE_INDEX || p == params::LOCAL_OSC_B_WAVE_INDEX) {
-			runningTotalCombination <<= 1;
+			runningTotalCombination = lshiftAndSaturate<1>(runningTotalCombination);
 		}
 	}
 

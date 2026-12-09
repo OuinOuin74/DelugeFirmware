@@ -9,7 +9,6 @@ namespace deluge::dsp::reverb {
 [[gnu::hot]] void Mutable::process(std::span<int32_t> in, std::span<StereoSample> output) {
 	// Precomputed scaling constants avoid per-sample float division in the audio loop
 	constexpr float kInvMaxInt32 = 1.0f / static_cast<float>(std::numeric_limits<int32_t>::max());
-	constexpr float kOutScale = static_cast<float>(std::numeric_limits<uint32_t>::max()) * 0xF;
 
 	FxEngine::Context c;
 
@@ -52,7 +51,7 @@ namespace deluge::dsp::reverb {
 		float wet = c.Get();
 		dsp::OnePole(hp_r, wet, hp_cutoff);
 		wet -= hp_r;
-		const auto output_right = static_cast<int32_t>(wet * kOutScale);
+		const auto output_right = dsp::toQ31Saturating(wet * kOutputGain);
 
 		// Main reverb loop (left channel).
 		c.Set(apout);
@@ -64,7 +63,7 @@ namespace deluge::dsp::reverb {
 		wet = c.Get();
 		dsp::OnePole(hp_l, wet, hp_cutoff);
 		wet -= hp_l;
-		const auto output_left = static_cast<int32_t>(wet * kOutScale);
+		const auto output_left = dsp::toQ31Saturating(wet * kOutputGain);
 
 		// Mix into output buffer
 		StereoSample& s = outPtr[frame];

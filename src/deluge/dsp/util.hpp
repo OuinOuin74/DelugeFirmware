@@ -16,6 +16,7 @@
  */
 #include "deluge/util/fixedpoint.h"
 #include "deluge/util/functions.h"
+#include <algorithm>
 #include <cmath>
 
 namespace deluge::dsp {
@@ -88,5 +89,11 @@ inline void foldBuffer(q31_t* startSample, q31_t* endSample, q31_t foldLevel) {
 
 		currentSample += 1;
 	} while (currentSample < endSample);
+}
+
+inline q31_t toQ31Saturating(float scaled) {
+	constexpr float kMax = 2147483520.f; // Largest float < INT32_MAX (0x7FFFFF80)
+	constexpr float kMin = -2147483648.f;
+	return static_cast<q31_t>(std::clamp(scaled, kMin, kMax));
 }
 } // namespace deluge::dsp

@@ -1433,30 +1433,24 @@ const int32_t pythagTable[257] = {
 };
 
 int32_t fastPythag(int32_t x, int32_t y) {
+	// Unsigned magnitudes avoid UB on INT32_MIN
+	uint32_t ux = (x < 0) ? (0u - static_cast<uint32_t>(x)) : static_cast<uint32_t>(x);
+	uint32_t uy = (y < 0) ? (0u - static_cast<uint32_t>(y)) : static_cast<uint32_t>(y);
 
-	// Make both numbers positive
-	if (x < 0) {
-		x = -x;
-	}
-	if (y < 0) {
-		y = -y;
-	}
-
-	// Make sure x is bigger
-	if (y > x) {
-		int32_t a = y;
-		y = x;
-		x = a;
-	}
-
-	int32_t divisor = x >> 8;
-	if (divisor == 0) {
+	uint32_t big = (ux >= uy) ? ux : uy;
+	uint32_t small = (ux >= uy) ? uy : ux;
+	if (big == 0) {
 		return 0;
 	}
 
-	int32_t ratio = y / divisor;
+	// Keep smallReduced << 8 within 32 bits while retaining >= 22 bits of precision and ratio in [0..256]
+	int32_t shift = std::max(0, 9 - __builtin_clz(big));
+	uint32_t bigReduced = big >> shift;
+	uint32_t smallReduced = small >> shift;
+	uint32_t ratio = ((smallReduced << 8) + (bigReduced >> 1)) / bigReduced;
 
-	return multiply_32x32_rshift32_rounded(x, pythagTable[ratio]) << 2;
+	uint64_t magnitude = (static_cast<uint64_t>(big) * static_cast<uint32_t>(pythagTable[ratio]) + (1u << 29)) >> 30;
+	return static_cast<int32_t>(std::min<uint64_t>(magnitude, std::numeric_limits<int32_t>::max()));
 }
 
 const int16_t lanczosKernel[257] = {

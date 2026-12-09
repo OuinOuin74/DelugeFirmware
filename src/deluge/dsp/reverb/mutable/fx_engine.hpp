@@ -28,8 +28,11 @@ enum LFOIndex { LFO_1, LFO_2 };
 
 class FxEngine {
 public:
-	FxEngine(std::span<float> signal, std::initializer_list<float> lfo_freqs)
-	    : buffer_(signal), mask(buffer_.size() - 1), lfo_{lfo_freqs} {};
+	/// The LFOs only step once every 32 frames, so configured frequencies are scaled by kLFOStride.
+	constexpr static float kLFOStride = 32.0f;
+
+	FxEngine(std::span<float> signal, std::array<float, 2> lfo_freqs)
+	    : buffer_(signal), lfo_{{lfo_freqs[0] * kLFOStride, lfo_freqs[1] * kLFOStride}}, mask(buffer_.size() - 1) {};
 	~FxEngine() = default;
 
 	void Clear() {
@@ -38,7 +41,7 @@ public:
 	}
 
 	[[gnu::always_inline]] void SetLFOFrequency(LFOIndex index, float frequency) {
-		lfo_.SetFrequency(index, frequency * 32.0f);
+		lfo_.SetFrequency(index, frequency * kLFOStride);
 	}
 
 	[[gnu::always_inline]] void Advance() {
@@ -46,18 +49,13 @@ public:
 		if (write_ptr_ < 0) {
 			write_ptr_ += buffer_.size();
 		}
+		StepLFO();
 	}
 
 	[[gnu::always_inline]] float& at(size_t index) { return buffer_[(write_ptr_ + index) & mask]; }
 
-	[[gnu::always_inline]] void StepLFO() {
-		if ((write_ptr_ & 31) == 0) {
-			lfo_.Next();
-		}
-	}
-
+	/// Reads the current value; stepping is Advance()'s job so modulated delay lines share one LFO step per frame.
 	[[gnu::always_inline]] float LFO(LFOIndex lfo) {
-		StepLFO();
 		switch (lfo) {
 		case LFO_1:
 			return lfo_.values()[0];
@@ -68,6 +66,12 @@ public:
 	}
 
 private:
+	[[gnu::always_inline]] void StepLFO() {
+		if ((write_ptr_ & 31) == 0) {
+			lfo_.Next();
+		}
+	}
+
 	int32_t write_ptr_ = 0;
 	std::span<float> buffer_;
 	DualCosineOscillator lfo_;
