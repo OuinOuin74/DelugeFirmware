@@ -99,121 +99,57 @@ static const uint8_t sd_dmac_peri_req_init_table[4][5] =
 * Arguments    : 
 * Return Value : 
 ******************************************************************************/
+extern void routineForSD(void);
+
 void sd_DMAC_PeriReqInit(const dmac_transinfo_t * trans_info, uint32_t dmamode, uint32_t continuation,
                               uint32_t request_factor, uint32_t req_direction, int dma_channel)
 {
     if (DMAC_MODE_REGISTER == dmamode)
     {
         /* ==== Next0 register set ==== */
-    	DMACn(dma_channel).N0SA_n = trans_info->src_addr;
-    	DMACn(dma_channel).N0DA_n = trans_info->dst_addr;
-    	DMACn(dma_channel).N0TB_n = trans_info->count;
+        DMACn(dma_channel).N0SA_n = trans_info->src_addr;
+        DMACn(dma_channel).N0DA_n = trans_info->dst_addr;
+        DMACn(dma_channel).N0TB_n = trans_info->count;
 
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            trans_info->daddr_dir,
-                            DMAC1_CHCFG_n_DAD_SHIFT,
-                            DMAC1_CHCFG_n_DAD);
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            trans_info->saddr_dir,
-                            DMAC1_CHCFG_n_SAD_SHIFT,
-                            DMAC1_CHCFG_n_SAD);
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            trans_info->dst_size,
-                            DMAC1_CHCFG_n_DDS_SHIFT,
-                            DMAC1_CHCFG_n_DDS);
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            trans_info->src_size,
-                            DMAC1_CHCFG_n_SDS_SHIFT,
-                            DMAC1_CHCFG_n_SDS);
+        /* Build CHCFG_n in a local register to replace 17 separate MMIO read-modify-writes with 1 */
+        uint32_t chcfg_clear_mask =
+            DMAC1_CHCFG_n_DAD | DMAC1_CHCFG_n_SAD | DMAC1_CHCFG_n_DDS | DMAC1_CHCFG_n_SDS |
+            DMAC1_CHCFG_n_DMS | DMAC1_CHCFG_n_RSEL | DMAC1_CHCFG_n_SBE | DMAC1_CHCFG_n_DEM |
+            DMAC1_CHCFG_n_REN | DMAC1_CHCFG_n_RSW | DMAC1_CHCFG_n_TM | DMAC1_CHCFG_n_SEL |
+            DMAC1_CHCFG_n_HIEN | DMAC1_CHCFG_n_LOEN | DMAC1_CHCFG_n_AM | DMAC1_CHCFG_n_LVL |
+            DMAC1_CHCFG_n_REQD;
 
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            0,
-                            DMAC1_CHCFG_n_DMS_SHIFT,
-                            DMAC1_CHCFG_n_DMS);
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            0,
-                            DMAC1_CHCFG_n_RSEL_SHIFT,
-                            DMAC1_CHCFG_n_RSEL);
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            0,
-                            DMAC1_CHCFG_n_SBE_SHIFT,
-                            DMAC1_CHCFG_n_SBE);
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            0,
-                            DMAC1_CHCFG_n_DEM_SHIFT,
-                            DMAC1_CHCFG_n_DEM);
+        uint32_t reqd = (sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_REQD] != DMAC_INDEFINE)
+                            ? sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_REQD]
+                            : req_direction;
 
+        uint32_t chcfg = DMACn(dma_channel).CHCFG_n & ~chcfg_clear_mask;
+        chcfg |= ((trans_info->daddr_dir << DMAC1_CHCFG_n_DAD_SHIFT) & DMAC1_CHCFG_n_DAD);
+        chcfg |= ((trans_info->saddr_dir << DMAC1_CHCFG_n_SAD_SHIFT) & DMAC1_CHCFG_n_SAD);
+        chcfg |= ((trans_info->dst_size << DMAC1_CHCFG_n_DDS_SHIFT) & DMAC1_CHCFG_n_DDS);
+        chcfg |= ((trans_info->src_size << DMAC1_CHCFG_n_SDS_SHIFT) & DMAC1_CHCFG_n_SDS);
         if (DMAC_SAMPLE_CONTINUATION == continuation)
         {
-            RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                                1,
-                                DMAC1_CHCFG_n_REN_SHIFT,
-                                DMAC1_CHCFG_n_REN);
-            RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                                1,
-                                DMAC1_CHCFG_n_RSW_SHIFT,
-                                DMAC1_CHCFG_n_RSW);
+            chcfg |= ((1uL << DMAC1_CHCFG_n_REN_SHIFT) & DMAC1_CHCFG_n_REN);
+            chcfg |= ((1uL << DMAC1_CHCFG_n_RSW_SHIFT) & DMAC1_CHCFG_n_RSW);
         }
-        else
-        {
-            RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                                0,
-                                DMAC1_CHCFG_n_REN_SHIFT,
-                                DMAC1_CHCFG_n_REN);
-            RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                                0,
-                                DMAC1_CHCFG_n_RSW_SHIFT,
-                                DMAC1_CHCFG_n_RSW);
-        }
+        chcfg |= (((uint32_t)(dma_channel & 0b111) << DMAC1_CHCFG_n_SEL_SHIFT) & DMAC1_CHCFG_n_SEL);
+        chcfg |= ((1uL << DMAC1_CHCFG_n_HIEN_SHIFT) & DMAC1_CHCFG_n_HIEN);
+        chcfg |= ((sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_AM] << DMAC1_CHCFG_n_AM_SHIFT) & DMAC1_CHCFG_n_AM);
+        chcfg |= ((sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_LVL] << DMAC1_CHCFG_n_LVL_SHIFT) & DMAC1_CHCFG_n_LVL);
+        chcfg |= ((reqd << DMAC1_CHCFG_n_REQD_SHIFT) & DMAC1_CHCFG_n_REQD);
+        DMACn(dma_channel).CHCFG_n = chcfg;
 
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            0,
-                            DMAC1_CHCFG_n_TM_SHIFT,
-                            DMAC1_CHCFG_n_TM);
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-        					dma_channel & 0b111,
-                            DMAC1_CHCFG_n_SEL_SHIFT,
-                            DMAC1_CHCFG_n_SEL);
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            1,
-                            DMAC1_CHCFG_n_HIEN_SHIFT,
-                            DMAC1_CHCFG_n_HIEN);
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            0,
-                            DMAC1_CHCFG_n_LOEN_SHIFT,
-                            DMAC1_CHCFG_n_LOEN);
-
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_AM],
-                            DMAC1_CHCFG_n_AM_SHIFT,
-                            DMAC1_CHCFG_n_AM);
-        RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                            sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_LVL],
-                            DMAC1_CHCFG_n_LVL_SHIFT,
-                            DMAC1_CHCFG_n_LVL);
-        if (sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_REQD] != DMAC_INDEFINE)
-        {
-            RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                                sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_REQD],
-                                DMAC1_CHCFG_n_REQD_SHIFT,
-                                DMAC1_CHCFG_n_REQD);
-        }
-        else
-        {
-            RZA_IO_RegWrite_32(&DMACn(dma_channel).CHCFG_n,
-                                req_direction,
-                                DMAC1_CHCFG_n_REQD_SHIFT,
-                                DMAC1_CHCFG_n_REQD);
-        }
+        /* Single RMW for DMARS channel RID + MID */
         int shift = (dma_channel & 1) ? 16 : 0;
-        RZA_IO_RegWrite_32(DMARSnAddress(dma_channel),
-                            sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_RID],
-                            DMAC01_DMARS_CH0_RID_SHIFT + shift,
-                            DMAC01_DMARS_CH0_RID << shift);
-        RZA_IO_RegWrite_32(DMARSnAddress(dma_channel),
-                            sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_MID],
-                            DMAC01_DMARS_CH0_MID_SHIFT + shift,
-                            DMAC01_DMARS_CH0_MID << shift);
+        volatile uint32_t* dmars_reg = DMARSnAddress(dma_channel);
+        uint32_t dmars_mask = (DMAC01_DMARS_CH0_RID | DMAC01_DMARS_CH0_MID) << shift;
+        uint32_t dmars = *dmars_reg & ~dmars_mask;
+        dmars |= ((sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_RID] << (DMAC01_DMARS_CH0_RID_SHIFT + shift))
+                  & (DMAC01_DMARS_CH0_RID << shift));
+        dmars |= ((sd_dmac_peri_req_init_table[request_factor][DMAC_REQ_MID] << (DMAC01_DMARS_CH0_MID_SHIFT + shift))
+                  & (DMAC01_DMARS_CH0_MID << shift));
+        *dmars_reg = dmars;
 
         // I have no idea why this was originally here... (Rohan)
         /*
@@ -294,14 +230,16 @@ void sd_DMAC_Close(uint32_t * remain, int dma_channel)
                                 DMAC2_CHSTAT_n_TACT_SHIFT,
                                 DMAC2_CHSTAT_n_TACT))
     {
-        /* Wait stop */
+        /* Yield to audio while waiting for DMA stop */
+        routineForSD();
     }
 
     while (1 == RZA_IO_RegRead_32(&DMACn(dma_channel).CHSTAT_n,
                                 DMAC2_CHSTAT_n_EN_SHIFT,
                                 DMAC2_CHSTAT_n_EN))
     {
-        /* Wait stop */
+        /* Yield to audio while waiting for DMA disable */
+        routineForSD();
     }
     *remain = DMACn(dma_channel).CRTB_n;
 }

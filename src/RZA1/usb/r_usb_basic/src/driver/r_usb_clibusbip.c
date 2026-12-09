@@ -324,6 +324,7 @@ void usb_cstd_usb_task(void)
         do
         {
 #endif /* defined(USB_CFG_HMSC_USE) */
+        int usb_task_iters = 0;
 doMoreIfAnyMore:
             {
             }
@@ -351,16 +352,11 @@ doMoreIfAnyMore:
                         break;
                 }
 
-                /*
-            uint16_t endTime = *TCNT[TIMER_SYSTEM_SUPERFAST];
-            uint16_t duration = endTime - startTime;
-            uint32_t timePassedNS = superfastTimerCountToNS(duration);
-            uartPrint("host task duration, nSec: ");
-            uartPrintNumber(timePassedNS);
-            */
-                goto doMoreIfAnyMore; // By Rohan. Want to process everything immediately - especially cos of that bug
-                                      // which means all data reads must be done before any data writes. (Wait, does
-                                      // that still exist?)
+                /* Bound host task iterations per poll so dense USB bursts cannot starve the audio loop */
+                if (++usb_task_iters < 16)
+                {
+                    goto doMoreIfAnyMore;
+                }
             }
 #if defined(USB_CFG_HMSC_USE)
         } while (USB_FALSE != g_drive_search_lock);

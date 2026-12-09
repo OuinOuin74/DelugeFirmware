@@ -105,10 +105,15 @@ public:
 	 * @param colours The colours to set the pads to
 	 */
 	static void setColourForTwoColumns(size_t idx, const std::array<RGB, kDisplayHeight * 2>& colours) {
-		send(util::to_underlying(Message::SET_COLOUR_FOR_TWO_COLUMNS) + idx);
+		uint8_t packet[1 + kDisplayHeight * 2 * 3];
+		packet[0] = static_cast<uint8_t>(util::to_underlying(Message::SET_COLOUR_FOR_TWO_COLUMNS) + idx);
+		size_t pos = 1;
 		for (const RGB& colour : colours) {
-			send(colour);
+			packet[pos++] = colour.r;
+			packet[pos++] = colour.g;
+			packet[pos++] = colour.b;
 		}
+		sendBytes(packet, sizeof(packet));
 	}
 
 	/**
@@ -298,6 +303,20 @@ private:
 		send(colour.r);
 		send(colour.g);
 		send(colour.b);
+	}
+
+	/**
+	 * @brief Bulk-enqueue bytes into the PIC TX ring buffer with a single memory barrier and write-pointer update
+	 */
+	inline static void sendBytes(const uint8_t* data, size_t len) {
+		uint16_t writePos = uartItems[UART_ITEM_PIC].txBufferWritePos;
+		volatile char* uncached_tx_buf = (volatile char*)(picTxBuffer + UNCACHED_MIRROR_OFFSET);
+		for (size_t i = 0; i < len; i++) {
+			uncached_tx_buf[writePos] = static_cast<char>(data[i]);
+			writePos = (writePos + 1u) & (PIC_TX_BUFFER_SIZE - 1u);
+		}
+		__asm__ volatile("dmb" ::: "memory");
+		uartItems[UART_ITEM_PIC].txBufferWritePos = writePos;
 	}
 
 	/**

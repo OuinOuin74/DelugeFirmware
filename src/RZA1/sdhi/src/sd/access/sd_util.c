@@ -90,6 +90,7 @@ int _sd_set_clock(SDHNDL *hndl,int clock, int enable)
 		sd_outp(hndl,SD_CLK_CTRL,(unsigned short)(div|0x0100u));
 	}
 	else{
+		extern void routineForSD(void);
 		for(i=0; i<SCLKDIVEN_LOOP_COUNT; i++){
 		#ifdef USE_INFO2_CBSY
 			if( (sd_inp(hndl,SD_INFO2) & SD_INFO2_MASK_CBSY) == 0 ){
@@ -100,6 +101,9 @@ int _sd_set_clock(SDHNDL *hndl,int clock, int enable)
 				break;
 			}
 		#endif
+			if ((i & 0x3F) == 0x3F) {
+				routineForSD();
+			}
 		}
 		if(i==SCLKDIVEN_LOOP_COUNT){
 			hndl->error = SD_ERR_CBSY_ERROR;

@@ -46,11 +46,11 @@ extern uint8_t usbInitializationPeriodComplete;
 namespace deluge::hid::display {
 
 uint8_t OLED::oledMainImage[OLED_MAIN_HEIGHT_PIXELS >> 3][OLED_MAIN_WIDTH_PIXELS]
-    __attribute__((aligned(alignof(int32_t))));
+    __attribute__((aligned(CACHE_LINE_SIZE)));
 uint8_t OLED::oledMainConsoleImage[kConsoleImageNumRows][OLED_MAIN_WIDTH_PIXELS]
-    __attribute__((aligned(alignof(int32_t))));
+    __attribute__((aligned(CACHE_LINE_SIZE)));
 uint8_t OLED::oledMainPopupImage[OLED_MAIN_HEIGHT_PIXELS >> 3][OLED_MAIN_WIDTH_PIXELS]
-    __attribute__((aligned(alignof(int32_t))));
+    __attribute__((aligned(CACHE_LINE_SIZE)));
 
 uint8_t (*OLED::oledCurrentImage)[OLED_MAIN_WIDTH_PIXELS] __attribute__((aligned(CACHE_LINE_SIZE))) = oledMainImage;
 

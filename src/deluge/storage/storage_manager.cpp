@@ -166,8 +166,12 @@ void StorageManager::writeClosingTag(char const* tag, bool shouldPrintIndents) {
 }
 
 void StorageManager::printIndents() {
-	for (int32_t i = 0; i < indentAmount; i++) {
-		write("\t");
+	static constexpr char kTabs[] = "\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t";
+	int32_t remaining = indentAmount;
+	while (remaining > 0) {
+		int32_t chunk = (remaining > 16) ? 16 : remaining;
+		write(kTabs + (16 - chunk));
+		remaining -= chunk;
 	}
 }
 
@@ -677,7 +681,11 @@ int32_t StorageManager::readIntUntilChar(char endChar) {
 	uint32_t number = 0;
 	char thisChar;
 
-	if (!readCharXML(&thisChar)) {
+	// Fast path: scan directly from the active cluster buffer when bytes remain
+	if (!xmlReachedEnd && fileBufferCurrentPos < currentReadBufferEndPos) {
+		thisChar = fileClusterBuffer[fileBufferCurrentPos++];
+	}
+	else if (!readCharXML(&thisChar)) {
 		return 0;
 	}
 
@@ -686,13 +694,18 @@ int32_t StorageManager::readIntUntilChar(char endChar) {
 		goto readDigit;
 	}
 
-	while (readCharXML(&thisChar)) {
+	while (true) {
+		if (!xmlReachedEnd && fileBufferCurrentPos < currentReadBufferEndPos) {
+			thisChar = fileClusterBuffer[fileBufferCurrentPos++];
+		}
+		else if (!readCharXML(&thisChar)) {
+			break;
+		}
 readDigit:
 		if (!(thisChar >= '0' && thisChar <= '9')) {
 			goto getOut;
 		}
-		number *= 10;
-		number += (thisChar - '0');
+		number = number * 10u + (uint32_t)(thisChar - '0');
 	}
 
 	if (false) {
@@ -1053,13 +1066,17 @@ bool StorageManager::fileExists(char const* pathName, FilePointer* fp) {
 	return true;
 }
 
-// TODO: this is really inefficient
 void StorageManager::write(char const* output) {
+	size_t remaining = strlen(output);
+	if (remaining == 0) {
+		return;
+	}
 
-	while (*output) {
+	uint32_t const clusterSize = audioFileManager.clusterSize;
+	static uint16_t lastUiYieldTime = 0;
 
-		if (fileBufferCurrentPos == audioFileManager.clusterSize) {
-
+	while (remaining > 0) {
+		if (fileBufferCurrentPos == clusterSize) {
 			if (!fileAccessFailedDuring) {
 				Error error = writeBufferToFile();
 				if (error != Error::NONE) {
@@ -1067,27 +1084,32 @@ void StorageManager::write(char const* output) {
 					return;
 				}
 			}
-
 			fileBufferCurrentPos = 0;
 		}
 
-		fileClusterBuffer[fileBufferCurrentPos] = *output;
+		uint32_t spaceInBuffer = clusterSize - fileBufferCurrentPos;
+		uint32_t chunk = (remaining < spaceInBuffer) ? (uint32_t)remaining : spaceInBuffer;
 
-		output++;
-		fileBufferCurrentPos++;
+		uint32_t prevBlock = fileBufferCurrentPos >> 10;
+		memcpy(&fileClusterBuffer[fileBufferCurrentPos], output, chunk);
+		output += chunk;
+		fileBufferCurrentPos += chunk;
+		remaining -= chunk;
 
-		// Ensure we do some of the audio routine once in a while
-		if (!(fileBufferCurrentPos & 0b11111111)) {
+		// Service audio every 1 KB written; throttle OLED/PIC yields to ~4 ms via hardware timer
+		if ((fileBufferCurrentPos >> 10) != prevBlock) {
 			AudioEngine::logAction("writeCharXML");
-
 			AudioEngine::routineWithClusterLoading();
 
-			uiTimerManager.routine();
-
-			if (display->haveOLED()) {
-				oledRoutine();
+			uint16_t now = *TCNT[TIMER_SYSTEM_FAST];
+			if ((uint16_t)(now - lastUiYieldTime) >= usToFastTimerCount(4000)) {
+				lastUiYieldTime = now;
+				uiTimerManager.routine();
+				if (display->haveOLED()) {
+					oledRoutine();
+				}
+				PIC::flush();
 			}
-			PIC::flush();
 		}
 	}
 }

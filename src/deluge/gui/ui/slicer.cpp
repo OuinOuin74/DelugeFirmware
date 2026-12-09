@@ -674,6 +674,7 @@ getOut:
 
 		// Do the rest of the Drums
 		for (int32_t i = 1; i < numClips; i++) {
+			AudioEngine::routineWithClusterLoading();
 
 			// Make the Drum and its ParamManager
 			ParamManagerForTimeline paramManager;

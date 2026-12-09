@@ -1836,6 +1836,7 @@ doReturnFalse:
 		ModelStackWithThreeMainThings* modelStack = soundEditor.getCurrentModelStack(modelStackMemory);
 
 		for (int32_t s = 0; s < numSamples; s++) {
+			AudioEngine::routineWithClusterLoading();
 
 			Sample* thisSample = sortArea[s];
 

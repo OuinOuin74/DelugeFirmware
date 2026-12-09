@@ -233,6 +233,8 @@ usb_err_t usb_cstd_rel_blk(uint8_t id, usb_utr_t* blk)
                  : uint16_t  times           : Timeout value.
  Return          : usb_er_t                  : USB_OK / USB_ERROR.
  ***********************************************************************************************************************/
+static uint8_t usb_scheduler_wait_active_count = 0;
+
 usb_err_t usb_cstd_wai_msg(uint8_t id, usb_msg_t* mess, usb_tm_t times)
 {
     uint8_t i;
@@ -245,6 +247,10 @@ usb_err_t usb_cstd_wai_msg(uint8_t id, usb_msg_t* mess, usb_tm_t times)
             {
                 p_usb_scheduler_wait_add[id][i]   = mess;
                 usb_scheduler_wait_counter[id][i] = times;
+                if (times != 0)
+                {
+                    usb_scheduler_wait_active_count++;
+                }
                 return USB_SUCCESS;
             }
         }
@@ -267,6 +273,12 @@ void usb_cstd_wait_scheduler(void)
     uint8_t id;
     uint8_t i;
 
+    /* O(1) fast path when no delayed USB messages are active */
+    if (0 == usb_scheduler_wait_active_count)
+    {
+        return;
+    }
+
     for (id = 0; id < USB_IDMAX; id++)
     {
         for (i = 0; i < USB_WAIT_EVENT_MAX; i++)
@@ -280,6 +292,10 @@ void usb_cstd_wait_scheduler(void)
                     if (USB_OK != err)
                     {
                         usb_scheduler_wait_counter[id][i]++;
+                    }
+                    else if (usb_scheduler_wait_active_count > 0)
+                    {
+                        usb_scheduler_wait_active_count--;
                     }
                 }
             }
@@ -299,8 +315,9 @@ void usb_cstd_sche_init(void)
     uint8_t j;
 
     /* Initial Scheduler */
-    usb_scheduler_id_use        = USB_NULL;
-    usb_scheduler_schedule_flag = USB_NULL;
+    usb_scheduler_id_use            = USB_NULL;
+    usb_scheduler_schedule_flag     = USB_NULL;
+    usb_scheduler_wait_active_count = 0;
 
     /* Initialize  priority table pointer and priority table */
     for (i = 0; USB_PRIMAX != i; i++)
