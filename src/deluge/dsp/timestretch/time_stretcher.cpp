@@ -32,6 +32,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 #define MEASURE_HOP_END_PERFORMANCE 0
 
@@ -1053,38 +1056,52 @@ void TimeStretcher::readFromBuffer(int32_t* __restrict__ oscBufferPos, int32_t n
                                    int32_t amplitudeIncrementNow, int32_t* __restrict__ bufferReadPos) {
 
 	int32_t* oscBufferEndNow = oscBufferPos + numSamples * numChannelsAfterCondensing;
+	int32_t readPos = *bufferReadPos;
+	int32_t const* __restrict__ buf = buffer;
+	constexpr int32_t kMask = TimeStretch::kBufferSize - 1;
 
-	do {
-		int32_t sampleRead[2];
+	if (numChannels == 2 && numChannelsAfterCondensing == 2) {
+#if defined(__ARM_NEON)
+		int32x2_t vAmp = vdup_n_s32(sourceAmplitudeNow);
+		const int32x2_t vAmpInc = vdup_n_s32(amplitudeIncrementNow);
+		do {
+			int32x2_t vSample = vld1_s32(&buf[readPos * 2]);
+			readPos = (readPos + 1) & kMask;
+			vAmp = vadd_s32(vAmp, vAmpInc);
+			int32x2_t vOut = vld1_s32(oscBufferPos);
+			vst1_s32(oscBufferPos, vadd_s32(vOut, vshr_n_s32(vqdmulh_s32(vSample, vAmp), 1)));
+			oscBufferPos += 2;
+		} while (oscBufferPos != oscBufferEndNow);
+#else
+		do {
+			int32_t s0 = buf[readPos * 2];
+			int32_t s1 = buf[readPos * 2 + 1];
+			readPos = (readPos + 1) & kMask;
+			sourceAmplitudeNow += amplitudeIncrementNow;
+			oscBufferPos[0] += multiply_32x32_rshift32(s0, sourceAmplitudeNow);
+			oscBufferPos[1] += multiply_32x32_rshift32(s1, sourceAmplitudeNow);
+			oscBufferPos += 2;
+		} while (oscBufferPos != oscBufferEndNow);
+#endif
+	}
+	else if (numChannels == 2) {
+		do {
+			int32_t s = (buf[readPos * 2] >> 1) + (buf[readPos * 2 + 1] >> 1);
+			readPos = (readPos + 1) & kMask;
+			sourceAmplitudeNow += amplitudeIncrementNow;
+			*oscBufferPos++ += multiply_32x32_rshift32(s, sourceAmplitudeNow);
+		} while (oscBufferPos != oscBufferEndNow);
+	}
+	else {
+		do {
+			int32_t s = buf[readPos];
+			readPos = (readPos + 1) & kMask;
+			sourceAmplitudeNow += amplitudeIncrementNow;
+			*oscBufferPos++ += multiply_32x32_rshift32(s, sourceAmplitudeNow);
+		} while (oscBufferPos != oscBufferEndNow);
+	}
 
-		if (numChannels == 2) {
-			sampleRead[0] = buffer[*bufferReadPos * 2];
-			sampleRead[1] = buffer[*bufferReadPos * 2 + 1];
-		}
-		else {
-			sampleRead[0] = buffer[*bufferReadPos];
-		}
-
-		*bufferReadPos = (*bufferReadPos + 1) & (TimeStretch::kBufferSize - 1);
-
-		// If condensing to mono, do that now
-		if (numChannels == 2 && numChannelsAfterCondensing == 1) {
-			sampleRead[0] = ((sampleRead[0] >> 1) + (sampleRead[1] >> 1));
-		}
-
-		sourceAmplitudeNow += amplitudeIncrementNow;
-
-		// Mono / left channel (or stereo condensed to mono)
-		*oscBufferPos +=
-		    multiply_32x32_rshift32(sampleRead[0], sourceAmplitudeNow); // sourceAmplitude is modified above
-		oscBufferPos++;
-
-		// Right channel
-		if (numChannelsAfterCondensing == 2) {
-			*oscBufferPos += multiply_32x32_rshift32(sampleRead[1], sourceAmplitudeNow);
-			oscBufferPos++;
-		}
-	} while (oscBufferPos != oscBufferEndNow);
+	*bufferReadPos = readPos;
 }
 
 // Adds reason if this one wasn't already remembered here.

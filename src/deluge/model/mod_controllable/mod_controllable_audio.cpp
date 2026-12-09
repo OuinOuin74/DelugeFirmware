@@ -37,6 +37,9 @@
 #include "processing/engines/audio_engine.h"
 #include "processing/sound/sound.h"
 #include "storage/storage_manager.h"
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 namespace params = deluge::modulation::params;
 
@@ -281,6 +284,42 @@ void ModControllableAudio::processFX(StereoSample* buffer, int32_t numSamples, M
 
 		StereoSample* currentSample = buffer;
 		if (modFXType == ModFXType::PHASER) {
+#if defined(__ARM_NEON)
+			int32x2_t vPhaserMem = vld1_s32(&phaserMemory.l);
+			int32x2_t vAllpass[kNumAllpassFiltersPhaser];
+			for (size_t i = 0; i < kNumAllpassFiltersPhaser; ++i) {
+				vAllpass[i] = vld1_s32(&allpassMemory[i].l);
+			}
+			const int32x2_t vFeedback = vdup_n_s32(feedback);
+			do {
+				int32_t lfoOutput = modFXLFO.render(1, modFXLFOWaveType, modFXRate);
+
+				// "1" is sorta represented by 1073741824 here
+				int32_t _a1 =
+				    1073741824
+				    - multiply_32x32_rshift32_rounded((((uint32_t)lfoOutput + (uint32_t)2147483648) >> 1), modFXDepth);
+
+				int32x2_t vIn = vld1_s32(&currentSample->l);
+				vPhaserMem = vadd_s32(vIn, vqrdmulh_s32(vPhaserMem, vFeedback));
+
+				const int32x2_t vA1 = vdup_n_s32(_a1);
+				const int32x2_t vNegA1 = vdup_n_s32(-_a1);
+
+				// Do the allpass filters
+				for (size_t i = 0; i < kNumAllpassFiltersPhaser; ++i) {
+					int32x2_t vWhatWasInput = vPhaserMem;
+					vPhaserMem = vadd_s32(vshl_n_s32(vqrdmulh_s32(vPhaserMem, vNegA1), 1), vAllpass[i]);
+					vAllpass[i] = vadd_s32(vshl_n_s32(vqrdmulh_s32(vPhaserMem, vA1), 1), vWhatWasInput);
+				}
+
+				vst1_s32(&currentSample->l, vadd_s32(vIn, vPhaserMem));
+			} while (++currentSample != bufferEnd);
+
+			vst1_s32(&phaserMemory.l, vPhaserMem);
+			for (size_t i = 0; i < kNumAllpassFiltersPhaser; ++i) {
+				vst1_s32(&allpassMemory[i].l, vAllpass[i]);
+			}
+#else
 			do {
 				int32_t lfoOutput = modFXLFO.render(1, modFXLFOWaveType, modFXRate);
 
@@ -306,6 +345,7 @@ void ModControllableAudio::processFX(StereoSample* buffer, int32_t numSamples, M
 				currentSample->l += phaserMemory.l;
 				currentSample->r += phaserMemory.r;
 			} while (++currentSample != bufferEnd);
+#endif
 		}
 		else if (modFXType == ModFXType::GRAIN) {
 			if (modFXGrainBuffer) {
@@ -476,54 +516,143 @@ void ModControllableAudio::processFX(StereoSample* buffer, int32_t numSamples, M
 			AudioEngine::logAction("grain end");
 		}
 		else if (modFXBuffer) {
-			bool isChorusStereo = (modFXType == ModFXType::CHORUS_STEREO);
-			bool isFlanger = (modFXType == ModFXType::FLANGER);
-			do {
-				int32_t lfoOutput = modFXLFO.render(1, modFXLFOWaveType, modFXRate);
+			StereoSample* __restrict__ modFXBuf = modFXBuffer;
+			uint32_t writeIdx = modFXBufferWriteIndex;
 
-				int32_t delayTime = multiply_32x32_rshift32(lfoOutput, thisModFXDelayDepth) + modFXDelayOffset;
+			if (modFXType == ModFXType::FLANGER) {
+#if defined(__ARM_NEON)
+				const int32x2_t vFeedback = vdup_n_s32(feedback);
+				do {
+					int32_t lfoOutput = modFXLFO.render(1, modFXLFOWaveType, modFXRate);
+					int32_t delayTime = multiply_32x32_rshift32(lfoOutput, thisModFXDelayDepth) + modFXDelayOffset;
 
-				int32_t strength2 = (delayTime & 65535) << 15;
-				int32_t strength1 = (65535 << 15) - strength2;
-				int32_t sample1Pos = modFXBufferWriteIndex - ((delayTime) >> 16);
+					int32_t strength2 = (delayTime & 65535) << 15;
+					int32_t strength1 = (65535 << 15) - strength2;
+					int32_t sample1Pos = static_cast<int32_t>(writeIdx) - (delayTime >> 16);
 
-				int32_t scaledValue1L =
-				    multiply_32x32_rshift32_rounded(modFXBuffer[sample1Pos & kModFXBufferIndexMask].l, strength1);
-				int32_t scaledValue2L =
-				    multiply_32x32_rshift32_rounded(modFXBuffer[(sample1Pos - 1) & kModFXBufferIndexMask].l, strength2);
-				int32_t modFXOutputL = scaledValue1L + scaledValue2L;
+					int32x2_t vS1 = vld1_s32(&modFXBuf[sample1Pos & kModFXBufferIndexMask].l);
+					int32x2_t vS2 = vld1_s32(&modFXBuf[(sample1Pos - 1) & kModFXBufferIndexMask].l);
+					int32x2_t vInterp =
+					    vadd_s32(vqrdmulh_s32(vS1, vdup_n_s32(strength1)), vqrdmulh_s32(vS2, vdup_n_s32(strength2)));
+					int32x2_t vModOut = vqrdmulh_s32(vInterp, vFeedback);
 
-				if (isChorusStereo) {
-					delayTime = multiply_32x32_rshift32(lfoOutput, -thisModFXDelayDepth) + modFXDelayOffset;
-					strength2 = (delayTime & 65535) << 15;
-					strength1 = (65535 << 15) - strength2;
-					sample1Pos = modFXBufferWriteIndex - ((delayTime) >> 16);
-				}
+					int32x2_t vIn = vld1_s32(&currentSample->l);
+					int32x2_t vSum = vadd_s32(vModOut, vIn);
+					vst1_s32(&modFXBuf[writeIdx].l, vSum); // Feedback
+					vst1_s32(&currentSample->l, vSum);
+					writeIdx = (writeIdx + 1) & kModFXBufferIndexMask;
+				} while (++currentSample != bufferEnd);
+#else
+				do {
+					int32_t lfoOutput = modFXLFO.render(1, modFXLFOWaveType, modFXRate);
+					int32_t delayTime = multiply_32x32_rshift32(lfoOutput, thisModFXDelayDepth) + modFXDelayOffset;
 
-				int32_t scaledValue1R =
-				    multiply_32x32_rshift32_rounded(modFXBuffer[sample1Pos & kModFXBufferIndexMask].r, strength1);
-				int32_t scaledValue2R =
-				    multiply_32x32_rshift32_rounded(modFXBuffer[(sample1Pos - 1) & kModFXBufferIndexMask].r, strength2);
-				int32_t modFXOutputR = scaledValue1R + scaledValue2R;
+					int32_t strength2 = (delayTime & 65535) << 15;
+					int32_t strength1 = (65535 << 15) - strength2;
+					int32_t sample1Pos = static_cast<int32_t>(writeIdx) - (delayTime >> 16);
 
-				if (isFlanger) {
+					const StereoSample& s1 = modFXBuf[sample1Pos & kModFXBufferIndexMask];
+					const StereoSample& s2 = modFXBuf[(sample1Pos - 1) & kModFXBufferIndexMask];
+
+					int32_t modFXOutputL = multiply_32x32_rshift32_rounded(s1.l, strength1)
+					                       + multiply_32x32_rshift32_rounded(s2.l, strength2);
+					int32_t modFXOutputR = multiply_32x32_rshift32_rounded(s1.r, strength1)
+					                       + multiply_32x32_rshift32_rounded(s2.r, strength2);
+
 					modFXOutputL = multiply_32x32_rshift32_rounded(modFXOutputL, feedback) << 2;
-					modFXBuffer[modFXBufferWriteIndex].l = modFXOutputL + currentSample->l; // Feedback
 					modFXOutputR = multiply_32x32_rshift32_rounded(modFXOutputR, feedback) << 2;
-					modFXBuffer[modFXBufferWriteIndex].r = modFXOutputR + currentSample->r; // Feedback
-				}
 
-				else { // Chorus
-					modFXOutputL <<= 1;
-					modFXBuffer[modFXBufferWriteIndex].l = currentSample->l; // Feedback
-					modFXOutputR <<= 1;
-					modFXBuffer[modFXBufferWriteIndex].r = currentSample->r; // Feedback
-				}
+					int32_t outL = modFXOutputL + currentSample->l;
+					int32_t outR = modFXOutputR + currentSample->r;
+					modFXBuf[writeIdx].l = outL;
+					modFXBuf[writeIdx].r = outR;
+					currentSample->l = outL;
+					currentSample->r = outR;
+					writeIdx = (writeIdx + 1) & kModFXBufferIndexMask;
+				} while (++currentSample != bufferEnd);
+#endif
+			}
+			else if (modFXType == ModFXType::CHORUS_STEREO) {
+				do {
+					int32_t lfoOutput = modFXLFO.render(1, modFXLFOWaveType, modFXRate);
 
-				currentSample->l += modFXOutputL;
-				currentSample->r += modFXOutputR;
-				modFXBufferWriteIndex = (modFXBufferWriteIndex + 1) & kModFXBufferIndexMask;
-			} while (++currentSample != bufferEnd);
+					int32_t delayTimeL = multiply_32x32_rshift32(lfoOutput, thisModFXDelayDepth) + modFXDelayOffset;
+					int32_t strength2L = (delayTimeL & 65535) << 15;
+					int32_t strength1L = (65535 << 15) - strength2L;
+					int32_t sample1PosL = static_cast<int32_t>(writeIdx) - (delayTimeL >> 16);
+
+					int32_t modFXOutputL =
+					    (multiply_32x32_rshift32_rounded(modFXBuf[sample1PosL & kModFXBufferIndexMask].l, strength1L)
+					     + multiply_32x32_rshift32_rounded(modFXBuf[(sample1PosL - 1) & kModFXBufferIndexMask].l,
+					                                       strength2L))
+					    << 1;
+
+					int32_t delayTimeR = multiply_32x32_rshift32(lfoOutput, -thisModFXDelayDepth) + modFXDelayOffset;
+					int32_t strength2R = (delayTimeR & 65535) << 15;
+					int32_t strength1R = (65535 << 15) - strength2R;
+					int32_t sample1PosR = static_cast<int32_t>(writeIdx) - (delayTimeR >> 16);
+
+					int32_t modFXOutputR =
+					    (multiply_32x32_rshift32_rounded(modFXBuf[sample1PosR & kModFXBufferIndexMask].r, strength1R)
+					     + multiply_32x32_rshift32_rounded(modFXBuf[(sample1PosR - 1) & kModFXBufferIndexMask].r,
+					                                       strength2R))
+					    << 1;
+
+					modFXBuf[writeIdx].l = currentSample->l;
+					modFXBuf[writeIdx].r = currentSample->r;
+					currentSample->l += modFXOutputL;
+					currentSample->r += modFXOutputR;
+					writeIdx = (writeIdx + 1) & kModFXBufferIndexMask;
+				} while (++currentSample != bufferEnd);
+			}
+			else { // Chorus (mono LFO phase)
+#if defined(__ARM_NEON)
+				do {
+					int32_t lfoOutput = modFXLFO.render(1, modFXLFOWaveType, modFXRate);
+					int32_t delayTime = multiply_32x32_rshift32(lfoOutput, thisModFXDelayDepth) + modFXDelayOffset;
+
+					int32_t strength2 = (delayTime & 65535) << 15;
+					int32_t strength1 = (65535 << 15) - strength2;
+					int32_t sample1Pos = static_cast<int32_t>(writeIdx) - (delayTime >> 16);
+
+					int32x2_t vS1 = vld1_s32(&modFXBuf[sample1Pos & kModFXBufferIndexMask].l);
+					int32x2_t vS2 = vld1_s32(&modFXBuf[(sample1Pos - 1) & kModFXBufferIndexMask].l);
+					int32x2_t vModOut =
+					    vadd_s32(vqrdmulh_s32(vS1, vdup_n_s32(strength1)), vqrdmulh_s32(vS2, vdup_n_s32(strength2)));
+
+					int32x2_t vIn = vld1_s32(&currentSample->l);
+					vst1_s32(&modFXBuf[writeIdx].l, vIn);
+					vst1_s32(&currentSample->l, vadd_s32(vIn, vModOut));
+					writeIdx = (writeIdx + 1) & kModFXBufferIndexMask;
+				} while (++currentSample != bufferEnd);
+#else
+				do {
+					int32_t lfoOutput = modFXLFO.render(1, modFXLFOWaveType, modFXRate);
+					int32_t delayTime = multiply_32x32_rshift32(lfoOutput, thisModFXDelayDepth) + modFXDelayOffset;
+
+					int32_t strength2 = (delayTime & 65535) << 15;
+					int32_t strength1 = (65535 << 15) - strength2;
+					int32_t sample1Pos = static_cast<int32_t>(writeIdx) - (delayTime >> 16);
+
+					const StereoSample& s1 = modFXBuf[sample1Pos & kModFXBufferIndexMask];
+					const StereoSample& s2 = modFXBuf[(sample1Pos - 1) & kModFXBufferIndexMask];
+
+					int32_t modFXOutputL = (multiply_32x32_rshift32_rounded(s1.l, strength1)
+					                        + multiply_32x32_rshift32_rounded(s2.l, strength2))
+					                       << 1;
+					int32_t modFXOutputR = (multiply_32x32_rshift32_rounded(s1.r, strength1)
+					                        + multiply_32x32_rshift32_rounded(s2.r, strength2))
+					                       << 1;
+
+					modFXBuf[writeIdx].l = currentSample->l;
+					modFXBuf[writeIdx].r = currentSample->r;
+					currentSample->l += modFXOutputL;
+					currentSample->r += modFXOutputR;
+					writeIdx = (writeIdx + 1) & kModFXBufferIndexMask;
+				} while (++currentSample != bufferEnd);
+#endif
+			}
+			modFXBufferWriteIndex = writeIdx;
 		}
 	}
 
@@ -531,28 +660,87 @@ void ModControllableAudio::processFX(StereoSample* buffer, int32_t numSamples, M
 	bool thisDoBass = hasBassAdjusted(paramManager);
 	bool thisDoTreble = hasTrebleAdjusted(paramManager);
 
-	// Bass. No-change represented by 0. Off completely represented by -536870912
-	int32_t positive = (unpatchedParams->getValue(params::UNPATCHED_BASS) >> 1) + 1073741824;
-	int32_t bassAmount = (multiply_32x32_rshift32_rounded(positive, positive) << 1) - 536870912;
-
-	// Treble. No-change represented by 536870912
-	positive = (unpatchedParams->getValue(params::UNPATCHED_TREBLE) >> 1) + 1073741824;
-	int32_t trebleAmount = multiply_32x32_rshift32_rounded(positive, positive) << 1;
-
 	if (thisDoBass || thisDoTreble) {
-
+		// Bass. No-change represented by 0. Off completely represented by -536870912
+		int32_t bassAmount = 0;
 		if (thisDoBass) {
+			int32_t positive = (unpatchedParams->getValue(params::UNPATCHED_BASS) >> 1) + 1073741824;
+			bassAmount = (multiply_32x32_rshift32_rounded(positive, positive) << 1) - 536870912;
 			bassFreq = getExp(120000000, (unpatchedParams->getValue(params::UNPATCHED_BASS_FREQ) >> 5) * 6);
 		}
 
+		// Treble. No-change represented by 536870912
+		int32_t trebleAmount = 0;
 		if (thisDoTreble) {
+			int32_t positive = (unpatchedParams->getValue(params::UNPATCHED_TREBLE) >> 1) + 1073741824;
+			trebleAmount = multiply_32x32_rshift32_rounded(positive, positive) << 1;
 			trebleFreq = getExp(700000000, (unpatchedParams->getValue(params::UNPATCHED_TREBLE_FREQ) >> 5) * 6);
 		}
 
 		StereoSample* currentSample = buffer;
+#if defined(__ARM_NEON)
+		if (thisDoBass && thisDoTreble) {
+			int32_t wtInit[2] = {withoutTrebleL, withoutTrebleR};
+			int32_t boInit[2] = {bassOnlyL, bassOnlyR};
+			int32x2_t vWithoutTreble = vld1_s32(wtInit);
+			int32x2_t vBassOnly = vld1_s32(boInit);
+			const int32x2_t vTrebleFreq = vdup_n_s32(trebleFreq);
+			const int32x2_t vBassFreq = vdup_n_s32(bassFreq);
+			const int32x2_t vTrebleAmount = vdup_n_s32(trebleAmount);
+			const int32x2_t vBassAmount = vdup_n_s32(bassAmount);
+			do {
+				int32x2_t vIn = vld1_s32(&currentSample->l);
+				vWithoutTreble = vadd_s32(vWithoutTreble, vqdmulh_s32(vsub_s32(vIn, vWithoutTreble), vTrebleFreq));
+				int32x2_t vTrebleOnly = vsub_s32(vIn, vWithoutTreble);
+				vIn = vWithoutTreble;
+
+				vBassOnly =
+				    vadd_s32(vBassOnly, vshr_n_s32(vqdmulh_s32(vsub_s32(vIn, vBassOnly), vBassFreq), 1));
+
+				vIn = vadd_s32(vIn, vshl_n_s32(vqdmulh_s32(vTrebleOnly, vTrebleAmount), 2));
+				vIn = vadd_s32(vIn, vshl_n_s32(vqdmulh_s32(vBassOnly, vBassAmount), 2));
+				vst1_s32(&currentSample->l, vIn);
+			} while (++currentSample != bufferEnd);
+			withoutTrebleL = vget_lane_s32(vWithoutTreble, 0);
+			withoutTrebleR = vget_lane_s32(vWithoutTreble, 1);
+			bassOnlyL = vget_lane_s32(vBassOnly, 0);
+			bassOnlyR = vget_lane_s32(vBassOnly, 1);
+		}
+		else if (thisDoTreble) {
+			int32_t wtInit[2] = {withoutTrebleL, withoutTrebleR};
+			int32x2_t vWithoutTreble = vld1_s32(wtInit);
+			const int32x2_t vTrebleFreq = vdup_n_s32(trebleFreq);
+			const int32x2_t vTrebleAmount = vdup_n_s32(trebleAmount);
+			do {
+				int32x2_t vIn = vld1_s32(&currentSample->l);
+				vWithoutTreble = vadd_s32(vWithoutTreble, vqdmulh_s32(vsub_s32(vIn, vWithoutTreble), vTrebleFreq));
+				int32x2_t vTrebleOnly = vsub_s32(vIn, vWithoutTreble);
+				vIn = vadd_s32(vWithoutTreble, vshl_n_s32(vqdmulh_s32(vTrebleOnly, vTrebleAmount), 2));
+				vst1_s32(&currentSample->l, vIn);
+			} while (++currentSample != bufferEnd);
+			withoutTrebleL = vget_lane_s32(vWithoutTreble, 0);
+			withoutTrebleR = vget_lane_s32(vWithoutTreble, 1);
+		}
+		else { // thisDoBass
+			int32_t boInit[2] = {bassOnlyL, bassOnlyR};
+			int32x2_t vBassOnly = vld1_s32(boInit);
+			const int32x2_t vBassFreq = vdup_n_s32(bassFreq);
+			const int32x2_t vBassAmount = vdup_n_s32(bassAmount);
+			do {
+				int32x2_t vIn = vld1_s32(&currentSample->l);
+				vBassOnly =
+				    vadd_s32(vBassOnly, vshr_n_s32(vqdmulh_s32(vsub_s32(vIn, vBassOnly), vBassFreq), 1));
+				vIn = vadd_s32(vIn, vshl_n_s32(vqdmulh_s32(vBassOnly, vBassAmount), 2));
+				vst1_s32(&currentSample->l, vIn);
+			} while (++currentSample != bufferEnd);
+			bassOnlyL = vget_lane_s32(vBassOnly, 0);
+			bassOnlyR = vget_lane_s32(vBassOnly, 1);
+		}
+#else
 		do {
 			doEQ(thisDoBass, thisDoTreble, &currentSample->l, &currentSample->r, bassAmount, trebleAmount);
 		} while (++currentSample != bufferEnd);
+#endif
 	}
 
 	// Delay ----------------------------------------------------------------------------------
@@ -566,18 +754,23 @@ void ModControllableAudio::processReverbSendAndVolume(StereoSample* buffer, int3
 
 	StereoSample* bufferEnd = buffer + numSamples;
 
-	int32_t reverbSendAmountAndPostFXVolume = multiply_32x32_rshift32(postFXVolume, reverbSendAmount) << 5;
+	const bool hasReverb = (reverbSendAmount != 0);
+	int32_t reverbSendAmountAndPostFXVolume =
+	    hasReverb ? (multiply_32x32_rshift32(postFXVolume, reverbSendAmount) << 5) : 0;
 
-	int32_t postFXAndReverbVolumeL, postFXAndReverbVolumeR, amplitudeIncrementL, amplitudeIncrementR;
+	int32_t postFXAndReverbVolumeL, postFXAndReverbVolumeR;
+	int32_t amplitudeIncrementL = 0, amplitudeIncrementR = 0;
 	postFXAndReverbVolumeL = postFXAndReverbVolumeR = (multiply_32x32_rshift32(postReverbVolume, postFXVolume) << 5);
 
 	// The amplitude increment applies to the post-FX volume. We want to have it just so that we can respond better to
 	// sidechain volume ducking, which is done through post-FX volume.
-	if (doAmplitudeIncrement) {
+	bool ramping = doAmplitudeIncrement && (postReverbVolume != postReverbVolumeLastTime);
+	if (ramping) {
 		auto postReverbSendVolumeIncrement =
 		    (int32_t)((double)(postReverbVolume - postReverbVolumeLastTime) / (double)numSamples);
 		amplitudeIncrementL = amplitudeIncrementR =
 		    (multiply_32x32_rshift32(postFXVolume, postReverbSendVolumeIncrement) << 5);
+		ramping = (amplitudeIncrementL != 0);
 	}
 
 	if (pan != 0 && AudioEngine::renderInStereo) {
@@ -589,22 +782,98 @@ void ModControllableAudio::processReverbSendAndVolume(StereoSample* buffer, int3
 		postFXAndReverbVolumeL = multiply_32x32_rshift32(postFXAndReverbVolumeL, amplitudeL) << 2;
 		postFXAndReverbVolumeR = multiply_32x32_rshift32(postFXAndReverbVolumeR, amplitudeR) << 2;
 
-		amplitudeIncrementL = multiply_32x32_rshift32(amplitudeIncrementL, amplitudeL) << 2;
-		amplitudeIncrementR = multiply_32x32_rshift32(amplitudeIncrementR, amplitudeR) << 2;
+		if (ramping) {
+			amplitudeIncrementL = multiply_32x32_rshift32(amplitudeIncrementL, amplitudeL) << 2;
+			amplitudeIncrementR = multiply_32x32_rshift32(amplitudeIncrementR, amplitudeR) << 2;
+			ramping = (amplitudeIncrementL != 0 || amplitudeIncrementR != 0);
+		}
 	}
 
+#if defined(__ARM_NEON)
+	if (!ramping) {
+		if (!hasReverb) {
+			int32_t volInit[4] = {postFXAndReverbVolumeL, postFXAndReverbVolumeR, postFXAndReverbVolumeL,
+			                      postFXAndReverbVolumeR};
+			int32x4_t vVol4 = vld1q_s32(volInit);
+			int32_t* __restrict__ p = &buffer->l;
+			int32_t n = numSamples;
+			while (n >= 2) {
+				int32x4_t vS = vld1q_s32(p);
+				vst1q_s32(p, vshlq_n_s32(vqdmulhq_s32(vS, vVol4), 4));
+				p += 4;
+				n -= 2;
+			}
+			if (n) {
+				int32x2_t vS = vld1_s32(p);
+				vst1_s32(p, vshl_n_s32(vqdmulh_s32(vS, vget_low_s32(vVol4)), 4));
+			}
+		}
+		else {
+			const int32x2_t vVolL = vdup_n_s32(postFXAndReverbVolumeL);
+			const int32x2_t vVolR = vdup_n_s32(postFXAndReverbVolumeR);
+			const int32x2_t vRevSend = vdup_n_s32(reverbSendAmountAndPostFXVolume);
+			int32_t* __restrict__ p = &buffer->l;
+			int32_t* __restrict__ rBuf = reverbBuffer;
+			int32_t n = numSamples;
+			while (n >= 2) {
+				int32x2x2_t lr = vld2_s32(p);
+				int32x2_t vRevIn = vld1_s32(rBuf);
+				vRevIn = vadd_s32(vRevIn, vqdmulh_s32(vadd_s32(lr.val[0], lr.val[1]), vRevSend));
+				vst1_s32(rBuf, vRevIn);
+
+				lr.val[0] = vshl_n_s32(vqdmulh_s32(lr.val[0], vVolL), 4);
+				lr.val[1] = vshl_n_s32(vqdmulh_s32(lr.val[1], vVolR), 4);
+				vst2_s32(p, lr);
+				p += 4;
+				rBuf += 2;
+				n -= 2;
+			}
+			if (n) {
+				int32_t l = p[0];
+				int32_t r = p[1];
+				*rBuf += multiply_32x32_rshift32(l + r, reverbSendAmountAndPostFXVolume) << 1;
+				p[0] = multiply_32x32_rshift32(l, postFXAndReverbVolumeL) << 5;
+				p[1] = multiply_32x32_rshift32(r, postFXAndReverbVolumeR) << 5;
+			}
+		}
+	}
+	else {
+		int32_t volInit[2] = {postFXAndReverbVolumeL, postFXAndReverbVolumeR};
+		int32_t incInit[2] = {amplitudeIncrementL, amplitudeIncrementR};
+		int32x2_t vVol = vld1_s32(volInit);
+		const int32x2_t vInc = vld1_s32(incInit);
+		StereoSample* inputSample = buffer;
+		if (!hasReverb) {
+			do {
+				vVol = vadd_s32(vVol, vInc);
+				int32x2_t vS = vld1_s32(&inputSample->l);
+				vst1_s32(&inputSample->l, vshl_n_s32(vqdmulh_s32(vS, vVol), 4));
+			} while (++inputSample != bufferEnd);
+		}
+		else {
+			do {
+				int32_t l = inputSample->l;
+				int32_t r = inputSample->r;
+				*(reverbBuffer++) += multiply_32x32_rshift32(l + r, reverbSendAmountAndPostFXVolume) << 1;
+				vVol = vadd_s32(vVol, vInc);
+				int32x2_t vS = vld1_s32(&inputSample->l);
+				vst1_s32(&inputSample->l, vshl_n_s32(vqdmulh_s32(vS, vVol), 4));
+			} while (++inputSample != bufferEnd);
+		}
+	}
+#else
 	StereoSample* inputSample = buffer;
 
 	do {
 		StereoSample processingSample = *inputSample;
 
 		// Send to reverb
-		if (reverbSendAmount != 0) {
+		if (hasReverb) {
 			*(reverbBuffer++) +=
 			    multiply_32x32_rshift32(processingSample.l + processingSample.r, reverbSendAmountAndPostFXVolume) << 1;
 		}
 
-		if (doAmplitudeIncrement) {
+		if (ramping) {
 			postFXAndReverbVolumeL += amplitudeIncrementL;
 			postFXAndReverbVolumeR += amplitudeIncrementR;
 		}
@@ -614,9 +883,10 @@ void ModControllableAudio::processReverbSendAndVolume(StereoSample* buffer, int3
 		inputSample->r = multiply_32x32_rshift32(processingSample.r, postFXAndReverbVolumeR) << 5;
 
 	} while (++inputSample != bufferEnd);
+#endif
 
 	// We've generated some sound. If reverb is happening, make note
-	if (reverbSendAmount != 0) {
+	if (hasReverb) {
 		AudioEngine::timeThereWasLastSomeReverb = AudioEngine::audioSampleTimer;
 	}
 	postReverbVolumeLastTime = postReverbVolume;
@@ -651,11 +921,26 @@ void ModControllableAudio::processSRRAndBitcrushing(StereoSample* buffer, int32_
 		// If not also doing SRR
 		if (!srrEnabled) {
 			uint32_t mask = 0xFFFFFFFF << (19 + (positivePreset));
+#if defined(__ARM_NEON)
+			const uint32x4_t vMask = vdupq_n_u32(mask);
+			uint32_t* __restrict__ p = reinterpret_cast<uint32_t*>(&buffer->l);
+			int32_t n = numSamples;
+			while (n >= 2) {
+				vst1q_u32(p, vandq_u32(vld1q_u32(p), vMask));
+				p += 4;
+				n -= 2;
+			}
+			if (n) {
+				uint32x2_t vS = vld1_u32(p);
+				vst1_u32(p, vand_u32(vS, vget_low_u32(vMask)));
+			}
+#else
 			StereoSample* __restrict__ currentSample = buffer;
 			do {
 				currentSample->l &= mask;
 				currentSample->r &= mask;
 			} while (++currentSample != bufferEnd);
+#endif
 		}
 
 		else {

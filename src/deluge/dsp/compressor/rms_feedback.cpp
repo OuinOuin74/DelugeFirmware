@@ -17,6 +17,9 @@
 
 #include "dsp/compressor/rms_feedback.h"
 #include "util/fixedpoint.h"
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 RMSFeedbackCompressor::RMSFeedbackCompressor() {
 	setAttack(5 << 24);
@@ -86,25 +89,36 @@ void RMSFeedbackCompressor::render(StereoSample* buffer, uint16_t numSamples, q3
 	float finalVolumeR = gain * float(volAdjustR >> 9);
 
 	// The amount we need to step the current volume so that by the end of the rendering window
-	q31_t amplitudeIncrementL = ((int32_t)((finalVolumeL - (currentVolumeL >> 8)) / float(numSamples))) << 8;
-	q31_t amplitudeIncrementR = ((int32_t)((finalVolumeR - (currentVolumeR >> 8)) / float(numSamples))) << 8;
+	const float invNumSamples = 1.0f / float(numSamples);
+	q31_t amplitudeIncrementL = ((int32_t)((finalVolumeL - (currentVolumeL >> 8)) * invNumSamples)) << 8;
+	q31_t amplitudeIncrementR = ((int32_t)((finalVolumeR - (currentVolumeR >> 8)) * invNumSamples)) << 8;
+
+	q31_t curVolL = currentVolumeL;
+	q31_t curVolR = currentVolumeR;
+	uint32_t satWorkL = lastSaturationTanHWorkingValue[0];
+	uint32_t satWorkR = lastSaturationTanHWorkingValue[1];
 
 	StereoSample* thisSample = buffer;
 	StereoSample* bufferEnd = buffer + numSamples;
 
 	do {
-		currentVolumeL += amplitudeIncrementL;
-		currentVolumeR += amplitudeIncrementR;
+		curVolL += amplitudeIncrementL;
+		curVolR += amplitudeIncrementR;
 		// Apply post-fx and post-reverb-send volume
 		//
 		// Need to shift left by 4 because currentVolumeL is a 5.26 signed number rather than a 1.30 signed.
-		thisSample->l = multiply_32x32_rshift32(thisSample->l, currentVolumeL) << 4;
-		thisSample->l = getTanHAntialiased(thisSample->l, &lastSaturationTanHWorkingValue[0], saturationAmount);
+		int32_t l = multiply_32x32_rshift32(thisSample->l, curVolL) << 4;
+		thisSample->l = getTanHAntialiased(l, &satWorkL, saturationAmount);
 
-		thisSample->r = multiply_32x32_rshift32(thisSample->r, currentVolumeR) << 4;
-		thisSample->r = getTanHAntialiased(thisSample->r, &lastSaturationTanHWorkingValue[1], saturationAmount);
+		int32_t r = multiply_32x32_rshift32(thisSample->r, curVolR) << 4;
+		thisSample->r = getTanHAntialiased(r, &satWorkR, saturationAmount);
 
 	} while (++thisSample != bufferEnd);
+
+	currentVolumeL = curVolL;
+	currentVolumeR = curVolR;
+	lastSaturationTanHWorkingValue[0] = satWorkL;
+	lastSaturationTanHWorkingValue[1] = satWorkR;
 	// for LEDs
 	// 4 converts to dB, then quadrupled for display range since a 30db reduction is basically killing the signal
 	gainReduction = std::clamp<int32_t>(-(reduction) * 4 * 4, 0, 127);
@@ -129,8 +143,25 @@ float RMSFeedbackCompressor::calcRMS(StereoSample* buffer, uint16_t numSamples) 
 	StereoSample* thisSample = buffer;
 	StereoSample* bufferEnd = buffer + numSamples;
 	q31_t sum = 0;
-	q31_t offset = 0; // to remove dc offset
 	float lastMean = mean;
+#if defined(__ARM_NEON)
+	int32_t memInit[2] = {hpfL.memory, hpfR.memory};
+	int32x2_t vMem = vld1_s32(memInit);
+	const int32x2_t vHpfA = vdup_n_s32(hpfA_);
+	int32x2_t vSum = vdup_n_s32(0);
+	do {
+		int32x2_t vIn = vld1_s32(&thisSample->l);
+		int32x2_t vA = vqrdmulh_s32(vsub_s32(vIn, vMem), vHpfA);
+		int32x2_t vB = vadd_s32(vA, vMem);
+		vMem = vadd_s32(vB, vA);
+		int32x2_t vAbs = vqabs_s32(vsub_s32(vIn, vB));
+		int32x2_t vMax = vpmax_s32(vAbs, vAbs);
+		vSum = vadd_s32(vSum, vshr_n_s32(vqdmulh_s32(vMax, vMax), 1));
+	} while (++thisSample != bufferEnd);
+	sum = vget_lane_s32(vSum, 0);
+	hpfL.memory = vget_lane_s32(vMem, 0);
+	hpfR.memory = vget_lane_s32(vMem, 1);
+#else
 	do {
 		q31_t l = thisSample->l - hpfL.doFilter(thisSample->l, hpfA_);
 		q31_t r = thisSample->r - hpfR.doFilter(thisSample->r, hpfA_);
@@ -138,6 +169,7 @@ float RMSFeedbackCompressor::calcRMS(StereoSample* buffer, uint16_t numSamples) 
 		sum += multiply_32x32_rshift32(s, s);
 
 	} while (++thisSample != bufferEnd);
+#endif
 
 	float ns = float(numSamples * 2);
 	mean = (float(sum) / ONE_Q31f) / ns;

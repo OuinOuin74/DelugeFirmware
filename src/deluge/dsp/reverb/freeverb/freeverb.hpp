@@ -95,18 +95,7 @@ public:
 		output_sample.r += multiply_32x32_rshift32_rounded(out_r, this->getPanRight());
 	}
 
-	[[gnu::always_inline]] void process(std::span<int32_t> input, std::span<StereoSample> output) override {
-		// HPF on reverb input, cos if it has DC offset, the reverb magnifies that, and the sound farts out
-		for (int32_t& reverb_sample : input) {
-			int32_t distance_to_go_l = reverb_sample - reverb_send_post_lpf_;
-			reverb_send_post_lpf_ += distance_to_go_l >> 11;
-			reverb_sample -= reverb_send_post_lpf_;
-		}
-
-		for (size_t frame = 0; frame < input.size(); frame++) {
-			ProcessOne(input[frame], output[frame]);
-		}
-	}
+	void process(std::span<int32_t> input, std::span<StereoSample> output) override;
 
 private:
 	void update();

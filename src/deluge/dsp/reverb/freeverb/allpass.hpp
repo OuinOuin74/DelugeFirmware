@@ -39,6 +39,10 @@ public:
 	constexpr void setFeedback(float val) { feedback_ = val * std::numeric_limits<int32_t>::max(); }
 
 	[[nodiscard]] constexpr float getFeedback() const { return (float)feedback_ / std::numeric_limits<int32_t>::max(); }
+	[[nodiscard]] constexpr int32_t* bufferData() const { return buffer_.data(); }
+	[[nodiscard]] constexpr int32_t bufferSize() const { return static_cast<int32_t>(buffer_.size()); }
+	[[nodiscard]] constexpr int32_t getBufferIndex() const { return bufidx_; }
+	constexpr void setBufferIndex(int32_t idx) { bufidx_ = idx; }
 
 	[[gnu::always_inline]] constexpr int32_t process(int32_t input) {
 		int32_t bufout = buffer_[bufidx_];

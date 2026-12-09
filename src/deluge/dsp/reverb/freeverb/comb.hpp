@@ -34,7 +34,10 @@ public:
 	Comb() = default;
 	constexpr void setBuffer(std::span<int32_t> buffer) { buffer_ = buffer; }
 
-	constexpr void mute() { std::fill(buffer_.begin(), buffer_.end(), 0); }
+	constexpr void mute() {
+		std::fill(buffer_.begin(), buffer_.end(), 0);
+		filterstore_ = 0;
+	}
 
 	constexpr void setDamp(float val) {
 		damp1_ = val * std::numeric_limits<int32_t>::max();
@@ -46,6 +49,14 @@ public:
 	constexpr void setFeedback(int32_t val) { feedback_ = val; }
 
 	[[nodiscard]] constexpr int32_t getFeedback() const { return feedback_; }
+	[[nodiscard]] constexpr int32_t getDamp1() const { return damp1_; }
+	[[nodiscard]] constexpr int32_t getDamp2() const { return damp2_; }
+	[[nodiscard]] constexpr int32_t* bufferData() const { return buffer_.data(); }
+	[[nodiscard]] constexpr int32_t bufferSize() const { return static_cast<int32_t>(buffer_.size()); }
+	[[nodiscard]] constexpr int32_t getBufferIndex() const { return bufidx_; }
+	constexpr void setBufferIndex(int32_t idx) { bufidx_ = idx; }
+	[[nodiscard]] constexpr int32_t getFilterStore() const { return filterstore_; }
+	constexpr void setFilterStore(int32_t val) { filterstore_ = val; }
 
 	// Big to inline - but crucial for speed
 	inline int32_t process(int32_t input) {
