@@ -17,6 +17,9 @@
 
 #include "dsp/filter/filter_set.h"
 #include "definitions_cxx.hpp"
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 namespace deluge::dsp::filter {
 
@@ -91,7 +94,13 @@ q31_t tempRenderBuffer[SSI_TX_BUFFER_NUM_SAMPLES * 2]; // * 2 to accomodate ster
 		renderHPFLong(tempRenderBuffer, tempRenderBuffer + length, sampleIncrememt);
 		renderLPFLong(startSample, endSample, sampleIncrememt);
 
-		for (int i = 0; i < length; i++) {
+		int32_t i = 0;
+#if defined(__ARM_NEON)
+		for (; i + 4 <= length; i += 4) {
+			vst1q_s32(startSample + i, vaddq_s32(vld1q_s32(startSample + i), vld1q_s32(tempRenderBuffer + i)));
+		}
+#endif
+		for (; i < length; i++) {
 			startSample[i] += tempRenderBuffer[i];
 		}
 		break;
@@ -124,7 +133,13 @@ q31_t tempRenderBuffer[SSI_TX_BUFFER_NUM_SAMPLES * 2]; // * 2 to accomodate ster
 
 		renderLPFLongStereo(startSample, endSample);
 
-		for (int i = 0; i < length; i++) {
+		int32_t i = 0;
+#if defined(__ARM_NEON)
+		for (; i + 4 <= length; i += 4) {
+			vst1q_s32(startSample + i, vaddq_s32(vld1q_s32(startSample + i), vld1q_s32(tempRenderBuffer + i)));
+		}
+#endif
+		for (; i < length; i++) {
 			startSample[i] += tempRenderBuffer[i];
 		}
 		break;

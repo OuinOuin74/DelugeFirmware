@@ -17,42 +17,61 @@
 #include "dsp/filter/svf.h"
 
 namespace deluge::dsp::filter {
-[[gnu::hot]] void SVFilter::doFilter(q31_t* startSample, q31_t* endSample, int32_t sampleIncrememt) {
-	q31_t* currentSample = startSample;
+[[gnu::hot]] void SVFilter::doFilter(q31_t* __restrict__ startSample, q31_t* endSample, int32_t sampleIncrememt) {
+	const SVFCoeffs c = loadCoeffs();
+	q31_t* __restrict__ currentSample = startSample;
 	q31_t low = l.low;
 	q31_t band = l.band;
 	if (band_mode) {
-		do {
-			*currentSample = doSVF<true>(*currentSample, low, band);
-			currentSample += sampleIncrememt;
-		} while (currentSample < endSample);
+		if (c.c_low == 0) {
+			do {
+				*currentSample = doSVF<SVFOutputMode::BandHigh>(*currentSample, low, band, c);
+				currentSample += sampleIncrememt;
+			} while (currentSample < endSample);
+		}
+		else {
+			do {
+				*currentSample = doSVF<SVFOutputMode::BandLow>(*currentSample, low, band, c);
+				currentSample += sampleIncrememt;
+			} while (currentSample < endSample);
+		}
 	}
 	else {
 		do {
-			*currentSample = doSVF<false>(*currentSample, low, band);
+			*currentSample = doSVF<SVFOutputMode::Notch>(*currentSample, low, band, c);
 			currentSample += sampleIncrememt;
 		} while (currentSample < endSample);
 	}
 	l.low = low;
 	l.band = band;
 }
-[[gnu::hot]] void SVFilter::doFilterStereo(q31_t* startSample, q31_t* endSample) {
-	q31_t* currentSample = startSample;
+[[gnu::hot]] void SVFilter::doFilterStereo(q31_t* __restrict__ startSample, q31_t* endSample) {
+	const SVFCoeffs c = loadCoeffs();
+	q31_t* __restrict__ currentSample = startSample;
 	q31_t lowL = l.low;
 	q31_t bandL = l.band;
 	q31_t lowR = r.low;
 	q31_t bandR = r.band;
 	if (band_mode) {
-		do {
-			currentSample[0] = doSVF<true>(currentSample[0], lowL, bandL);
-			currentSample[1] = doSVF<true>(currentSample[1], lowR, bandR);
-			currentSample += 2;
-		} while (currentSample < endSample);
+		if (c.c_low == 0) {
+			do {
+				currentSample[0] = doSVF<SVFOutputMode::BandHigh>(currentSample[0], lowL, bandL, c);
+				currentSample[1] = doSVF<SVFOutputMode::BandHigh>(currentSample[1], lowR, bandR, c);
+				currentSample += 2;
+			} while (currentSample < endSample);
+		}
+		else {
+			do {
+				currentSample[0] = doSVF<SVFOutputMode::BandLow>(currentSample[0], lowL, bandL, c);
+				currentSample[1] = doSVF<SVFOutputMode::BandLow>(currentSample[1], lowR, bandR, c);
+				currentSample += 2;
+			} while (currentSample < endSample);
+		}
 	}
 	else {
 		do {
-			currentSample[0] = doSVF<false>(currentSample[0], lowL, bandL);
-			currentSample[1] = doSVF<false>(currentSample[1], lowR, bandR);
+			currentSample[0] = doSVF<SVFOutputMode::Notch>(currentSample[0], lowL, bandL, c);
+			currentSample[1] = doSVF<SVFOutputMode::Notch>(currentSample[1], lowR, bandR, c);
 			currentSample += 2;
 		} while (currentSample < endSample);
 	}
@@ -103,13 +122,13 @@ q31_t SVFilter::setConfig(q31_t freq, q31_t res, FilterMode lpfMode, q31_t lpfMo
 	return filterGain;
 }
 
-template <bool isBandMode>
-[[gnu::always_inline]] inline q31_t SVFilter::doSVF(int32_t input, q31_t& low, q31_t& band) const {
-	input = multiply_32x32_rshift32(in, input);
+template <SVFilter::SVFOutputMode Mode>
+[[gnu::always_inline]] inline q31_t SVFilter::doSVF(int32_t input, q31_t& low, q31_t& band, const SVFCoeffs& c) {
+	input = multiply_32x32_rshift32(c.in, input);
 
-	low = low + 2 * multiply_32x32_rshift32(band, fc);
-	q31_t high = input - low - 2 * multiply_32x32_rshift32(band, q);
-	band = 2 * multiply_32x32_rshift32(high, fc) + band;
+	low = low + 2 * multiply_32x32_rshift32(band, c.fc);
+	q31_t high = input - low - 2 * multiply_32x32_rshift32(band, c.q);
+	band = 2 * multiply_32x32_rshift32(high, c.fc) + band;
 
 	// saturate band feedback
 	band = getTanHUnknown(band, 3);
@@ -118,18 +137,22 @@ template <bool isBandMode>
 	q31_t highi = high;
 	q31_t bandi = band;
 	// double sample to increase the cutoff frequency
-	low = low + 2 * multiply_32x32_rshift32(band, fc);
-	high = input - low - 2 * multiply_32x32_rshift32(band, q);
-	band = 2 * multiply_32x32_rshift32(high, fc) + band;
+	low = low + 2 * multiply_32x32_rshift32(band, c.fc);
+	high = input - low - 2 * multiply_32x32_rshift32(band, c.q);
+	band = 2 * multiply_32x32_rshift32(high, c.fc) + band;
 
-	lowi = lowi + low;
-	highi = highi + high;
-
-	q31_t result = multiply_32x32_rshift32_rounded(lowi, c_low);
-	result = multiply_accumulate_32x32_rshift32_rounded(result, highi, c_high);
-	if constexpr (isBandMode) {
-		bandi = bandi + band;
-		result = multiply_accumulate_32x32_rshift32_rounded(result, bandi, c_band);
+	q31_t result;
+	if constexpr (Mode == SVFOutputMode::Notch) {
+		result = multiply_32x32_rshift32_rounded(lowi + low, c.c_low);
+		result = multiply_accumulate_32x32_rshift32_rounded(result, highi + high, c.c_high);
+	}
+	else if constexpr (Mode == SVFOutputMode::BandLow) {
+		result = multiply_32x32_rshift32_rounded(lowi + low, c.c_low);
+		result = multiply_accumulate_32x32_rshift32_rounded(result, bandi + band, c.c_band);
+	}
+	else { // BandHigh
+		result = multiply_32x32_rshift32_rounded(highi + high, c.c_high);
+		result = multiply_accumulate_32x32_rshift32_rounded(result, bandi + band, c.c_band);
 	}
 
 	// saturate band feedback

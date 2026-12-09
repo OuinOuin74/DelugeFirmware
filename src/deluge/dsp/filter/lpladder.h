@@ -28,8 +28,8 @@ public:
 	LpLadderFilter() = default;
 	// returns a compensatory gain value
 	q31_t setConfig(q31_t hpfFrequency, q31_t hpfResonance, FilterMode lpfMode, q31_t lpfMorph, q31_t filterGain);
-	void doFilter(q31_t* outputSample, q31_t* endSample, int32_t sampleIncrememt);
-	void doFilterStereo(q31_t* startSample, q31_t* endSample);
+	void doFilter(q31_t* __restrict__ outputSample, q31_t* endSample, int32_t sampleIncrememt);
+	void doFilterStereo(q31_t* __restrict__ startSample, q31_t* endSample);
 	void resetFilter() {
 		l.reset();
 		r.reset();
@@ -50,29 +50,54 @@ private:
 			lpfLPF4.reset();
 		}
 	};
+	struct LpCoeffs {
+		q31_t processedResonance;
+		q31_t divideByTotalMoveabilityAndProcessedResonance;
+		q31_t moveability;
+		q31_t morph;
+		q31_t lpf1Feedback;
+		q31_t lpf2Feedback;
+		q31_t lpf3Feedback;
+		q31_t divideBy1PlusTannedFrequency;
+	};
+	[[gnu::always_inline]] inline LpCoeffs loadCoeffs() const {
+		return {
+		    .processedResonance = processedResonance,
+		    .divideByTotalMoveabilityAndProcessedResonance = divideByTotalMoveabilityAndProcessedResonance,
+		    .moveability = moveability,
+		    .morph = morph,
+		    .lpf1Feedback = lpf1Feedback,
+		    .lpf2Feedback = lpf2Feedback,
+		    .lpf3Feedback = lpf3Feedback,
+		    .divideBy1PlusTannedFrequency = divideBy1PlusTannedFrequency,
+		};
+	}
 	template <bool SaturateInput>
-	[[gnu::always_inline]] inline q31_t scaleInput(q31_t input, q31_t feedbacksSum) const {
+	[[gnu::always_inline]] static inline q31_t scaleInput(q31_t input, q31_t feedbacksSum, const LpCoeffs& c) {
 		q31_t temp = multiply_32x32_rshift32_rounded(
-		                 (input - (multiply_32x32_rshift32_rounded(feedbacksSum, processedResonance) << 3)),
-		                 divideByTotalMoveabilityAndProcessedResonance)
+		                 (input - (multiply_32x32_rshift32_rounded(feedbacksSum, c.processedResonance) << 3)),
+		                 c.divideByTotalMoveabilityAndProcessedResonance)
 		             << 2;
 		if constexpr (SaturateInput) {
-			q31_t extra = 2 * multiply_32x32_rshift32(input, morph);
+			q31_t extra = 2 * multiply_32x32_rshift32(input, c.morph);
 			temp = getTanHUnknown(temp + extra, 2);
 		}
 		return temp;
 	}
-	[[gnu::always_inline]] inline q31_t stepNoisyMoveability(LpLadderState& state) const {
+	[[gnu::always_inline]] static inline q31_t stepNoisyMoveability(LpLadderState& state, q31_t moveabilityVal) {
 		q31_t noise = getNoise() >> 2;
 		state.noiseLastValue += (noise - state.noiseLastValue) >> 7;
-		return moveability + multiply_32x32_rshift32(moveability, state.noiseLastValue);
+		return moveabilityVal + multiply_32x32_rshift32(moveabilityVal, state.noiseLastValue);
 	}
 	template <bool SaturateInput>
-	[[gnu::always_inline]] inline q31_t do24dBLPFOnSample(q31_t input, LpLadderState& state, q31_t noisy_m);
+	[[gnu::always_inline]] static inline q31_t do24dBLPFOnSample(q31_t input, LpLadderState& state, q31_t noisy_m,
+	                                                             const LpCoeffs& c);
 	template <bool SaturateInput>
-	[[gnu::always_inline]] inline q31_t do12dBLPFOnSample(q31_t input, LpLadderState& state, q31_t noisy_m);
+	[[gnu::always_inline]] static inline q31_t do12dBLPFOnSample(q31_t input, LpLadderState& state, q31_t noisy_m,
+	                                                             const LpCoeffs& c);
 	template <bool SaturateInput>
-	[[gnu::always_inline]] inline q31_t doDriveLPFOnSample(q31_t input, LpLadderState& state);
+	[[gnu::always_inline]] static inline q31_t doDriveLPFOnSample(q31_t input, LpLadderState& state,
+	                                                              const LpCoeffs& c);
 	// all ladders are in this class to share the basic components
 	// this differentiates between them
 	FilterMode lpfMode;

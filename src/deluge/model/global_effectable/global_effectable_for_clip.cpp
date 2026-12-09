@@ -163,13 +163,20 @@ doNormal:
 
 		// Render saturation
 		if (clippingAmount) {
+			const uint32_t satAmt = 3 + clippingAmount;
+			const int32_t shiftAmt = (clippingAmount >= 3) ? (clippingAmount - 3) : 0;
+			uint32_t workL = lastSaturationTanHWorkingValue[0];
+			uint32_t workR = lastSaturationTanHWorkingValue[1];
 			StereoSample const* const bufferEnd = globalEffectableBuffer + numSamples;
 
 			StereoSample* __restrict__ currentSample = globalEffectableBuffer;
 			do {
-				saturate(&currentSample->l, &lastSaturationTanHWorkingValue[0]);
-				saturate(&currentSample->r, &lastSaturationTanHWorkingValue[1]);
+				currentSample->l = getTanHAntialiased(currentSample->l, &workL, satAmt) << shiftAmt;
+				currentSample->r = getTanHAntialiased(currentSample->r, &workR, satAmt) << shiftAmt;
 			} while (++currentSample != bufferEnd);
+
+			lastSaturationTanHWorkingValue[0] = workL;
+			lastSaturationTanHWorkingValue[1] = workR;
 		}
 
 		// Render filters

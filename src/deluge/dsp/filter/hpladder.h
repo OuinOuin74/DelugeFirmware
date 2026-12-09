@@ -28,8 +28,8 @@ public:
 	HpLadderFilter() = default;
 	// returns a compensatory gain value
 	q31_t setConfig(q31_t hpfFrequency, q31_t hpfResonance, FilterMode lpfMode, q31_t lpfMorph, q31_t filterGain);
-	void doFilter(q31_t* startSample, q31_t* endSample, int32_t sampleIncrememt);
-	void doFilterStereo(q31_t* startSample, q31_t* endSample);
+	void doFilter(q31_t* __restrict__ startSample, q31_t* endSample, int32_t sampleIncrememt);
+	void doFilterStereo(q31_t* __restrict__ startSample, q31_t* endSample);
 	void resetFilter() {
 		l.reset();
 		r.reset();
@@ -47,12 +47,31 @@ private:
 			hpfHPF3.reset();
 		}
 	};
+	struct HpCoeffs {
+		q31_t fc;
+		q31_t morph;
+		q31_t hpfHPF3Feedback;
+		q31_t hpfLPF1Feedback;
+		q31_t divideByTotalMoveability;
+		q31_t hpfDivideByProcessedResonance;
+	};
+	[[gnu::always_inline]] inline HpCoeffs loadCoeffs() const {
+		return {
+		    .fc = fc,
+		    .morph = morph_,
+		    .hpfHPF3Feedback = hpfHPF3Feedback,
+		    .hpfLPF1Feedback = hpfLPF1Feedback,
+		    .divideByTotalMoveability = divideByTotalMoveability,
+		    .hpfDivideByProcessedResonance = hpfDivideByProcessedResonance,
+		};
+	}
 	template <int SaturationMode, bool HasMorph>
-	[[gnu::always_inline]] inline q31_t doHPF(q31_t input, HPLadderState& state, q31_t fixedFc, q31_t& lastA);
+	[[gnu::always_inline]] static inline q31_t doHPF(q31_t input, HPLadderState& state, q31_t fixedFc, q31_t& lastA,
+	                                                 const HpCoeffs& c);
 	template <int SaturationMode, bool HasMorph>
-	void doFilterLoop(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement, q31_t fixedFc);
+	void doFilterLoop(q31_t* __restrict__ startSample, q31_t* endSample, int32_t sampleIncrement, q31_t fixedFc);
 	template <int SaturationMode, bool HasMorph>
-	void doFilterStereoLoop(q31_t* startSample, q31_t* endSample, q31_t fixedFc);
+	void doFilterStereoLoop(q31_t* __restrict__ startSample, q31_t* endSample, q31_t fixedFc);
 
 	bool hpfDoingAntialiasingNow;
 	int32_t hpfDivideByTotalMoveabilityLastTime;

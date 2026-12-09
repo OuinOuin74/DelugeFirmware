@@ -1635,46 +1635,66 @@ skipUnisonPart: {}
 
 			// Yes clipping
 			else {
+				const uint8_t clip = sound->clippingAmount;
+				const uint32_t satAmt = 5 + clip;
+				const int32_t shiftAmt = (clip >= 2) ? (clip - 2) : 0;
+				uint32_t workL = lastSaturationTanHWorkingValue[0];
+				uint32_t workR = lastSaturationTanHWorkingValue[1];
 
 				int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
 				StereoSample* __restrict__ outputSample = (StereoSample*)soundBuffer;
 				int32_t overallOscAmplitudeNow = overallOscAmplitudeLastTime;
-				const bool scaleAmp = (synthMode != SynthMode::FM);
 
-				if (doPanning) {
-					do {
-						int32_t outputSampleL = *(oscBufferPos++);
-						int32_t outputSampleR = *(oscBufferPos++);
-
-						if (scaleAmp) {
+				if (synthMode != SynthMode::FM) {
+					if (doPanning) {
+						do {
 							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
-							outputSampleL = multiply_32x32_rshift32_rounded(outputSampleL, overallOscAmplitudeNow) << 1;
-							outputSampleR = multiply_32x32_rshift32_rounded(outputSampleR, overallOscAmplitudeNow) << 1;
-						}
+							int32_t outputSampleL =
+							    multiply_32x32_rshift32_rounded(*(oscBufferPos++), overallOscAmplitudeNow) << 1;
+							int32_t outputSampleR =
+							    multiply_32x32_rshift32_rounded(*(oscBufferPos++), overallOscAmplitudeNow) << 1;
 
-						sound->saturate(&outputSampleL, &lastSaturationTanHWorkingValue[0]);
-						sound->saturate(&outputSampleR, &lastSaturationTanHWorkingValue[1]);
-						outputSample->addPannedStereo(outputSampleL, outputSampleR, amplitudeL, amplitudeR);
-						outputSample++;
-					} while (oscBufferPos != oscBufferEnd);
+							outputSampleL = getTanHAntialiased(outputSampleL, &workL, satAmt) << shiftAmt;
+							outputSampleR = getTanHAntialiased(outputSampleR, &workR, satAmt) << shiftAmt;
+							outputSample->addPannedStereo(outputSampleL, outputSampleR, amplitudeL, amplitudeR);
+							outputSample++;
+						} while (oscBufferPos != oscBufferEnd);
+					}
+					else {
+						do {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							int32_t outputSampleL =
+							    multiply_32x32_rshift32_rounded(*(oscBufferPos++), overallOscAmplitudeNow) << 1;
+							int32_t outputSampleR =
+							    multiply_32x32_rshift32_rounded(*(oscBufferPos++), overallOscAmplitudeNow) << 1;
+
+							outputSampleL = getTanHAntialiased(outputSampleL, &workL, satAmt) << shiftAmt;
+							outputSampleR = getTanHAntialiased(outputSampleR, &workR, satAmt) << shiftAmt;
+							outputSample->addStereo(outputSampleL, outputSampleR);
+							outputSample++;
+						} while (oscBufferPos != oscBufferEnd);
+					}
 				}
 				else {
-					do {
-						int32_t outputSampleL = *(oscBufferPos++);
-						int32_t outputSampleR = *(oscBufferPos++);
-
-						if (scaleAmp) {
-							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
-							outputSampleL = multiply_32x32_rshift32_rounded(outputSampleL, overallOscAmplitudeNow) << 1;
-							outputSampleR = multiply_32x32_rshift32_rounded(outputSampleR, overallOscAmplitudeNow) << 1;
-						}
-
-						sound->saturate(&outputSampleL, &lastSaturationTanHWorkingValue[0]);
-						sound->saturate(&outputSampleR, &lastSaturationTanHWorkingValue[1]);
-						outputSample->addStereo(outputSampleL, outputSampleR);
-						outputSample++;
-					} while (oscBufferPos != oscBufferEnd);
+					if (doPanning) {
+						do {
+							int32_t outputSampleL = getTanHAntialiased(*(oscBufferPos++), &workL, satAmt) << shiftAmt;
+							int32_t outputSampleR = getTanHAntialiased(*(oscBufferPos++), &workR, satAmt) << shiftAmt;
+							outputSample->addPannedStereo(outputSampleL, outputSampleR, amplitudeL, amplitudeR);
+							outputSample++;
+						} while (oscBufferPos != oscBufferEnd);
+					}
+					else {
+						do {
+							int32_t outputSampleL = getTanHAntialiased(*(oscBufferPos++), &workL, satAmt) << shiftAmt;
+							int32_t outputSampleR = getTanHAntialiased(*(oscBufferPos++), &workR, satAmt) << shiftAmt;
+							outputSample->addStereo(outputSampleL, outputSampleR);
+							outputSample++;
+						} while (oscBufferPos != oscBufferEnd);
+					}
 				}
+				lastSaturationTanHWorkingValue[0] = workL;
+				lastSaturationTanHWorkingValue[1] = workR;
 			}
 		}
 		else {
@@ -1801,47 +1821,69 @@ skipUnisonPart: {}
 
 			// Yes clipping
 			else {
+				const uint8_t clip = sound->clippingAmount;
+				const uint32_t satAmt = 5 + clip;
+				const int32_t shiftAmt = (clip >= 2) ? (clip - 2) : 0;
+				uint32_t workL = lastSaturationTanHWorkingValue[0];
+
 				int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
 				int32_t* __restrict__ outputSample = soundBuffer;
 				int32_t overallOscAmplitudeNow = overallOscAmplitudeLastTime;
-				const bool scaleAmp = (synthMode != SynthMode::FM);
 
-				if (!soundRenderingInStereo) {
-					do {
-						int32_t output = *oscBufferPos;
-						if (scaleAmp) {
+				if (synthMode != SynthMode::FM) {
+					if (!soundRenderingInStereo) {
+						do {
 							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
-							output = multiply_32x32_rshift32_rounded(output, overallOscAmplitudeNow) << 1;
-						}
-						sound->saturate(&output, &lastSaturationTanHWorkingValue[0]);
-						*outputSample += output;
-						outputSample++;
-					} while (++oscBufferPos != oscBufferEnd);
-				}
-				else if (doPanning) {
-					do {
-						int32_t output = *oscBufferPos;
-						if (scaleAmp) {
+							int32_t output =
+							    multiply_32x32_rshift32_rounded(*oscBufferPos, overallOscAmplitudeNow) << 1;
+							*outputSample += getTanHAntialiased(output, &workL, satAmt) << shiftAmt;
+							outputSample++;
+						} while (++oscBufferPos != oscBufferEnd);
+					}
+					else if (doPanning) {
+						do {
 							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
-							output = multiply_32x32_rshift32_rounded(output, overallOscAmplitudeNow) << 1;
-						}
-						sound->saturate(&output, &lastSaturationTanHWorkingValue[0]);
-						((StereoSample*)outputSample)->addPannedMono(output, amplitudeL, amplitudeR);
-						outputSample += 2;
-					} while (++oscBufferPos != oscBufferEnd);
+							int32_t output =
+							    multiply_32x32_rshift32_rounded(*oscBufferPos, overallOscAmplitudeNow) << 1;
+							output = getTanHAntialiased(output, &workL, satAmt) << shiftAmt;
+							((StereoSample*)outputSample)->addPannedMono(output, amplitudeL, amplitudeR);
+							outputSample += 2;
+						} while (++oscBufferPos != oscBufferEnd);
+					}
+					else {
+						do {
+							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
+							int32_t output =
+							    multiply_32x32_rshift32_rounded(*oscBufferPos, overallOscAmplitudeNow) << 1;
+							output = getTanHAntialiased(output, &workL, satAmt) << shiftAmt;
+							((StereoSample*)outputSample)->addMono(output);
+							outputSample += 2;
+						} while (++oscBufferPos != oscBufferEnd);
+					}
 				}
 				else {
-					do {
-						int32_t output = *oscBufferPos;
-						if (scaleAmp) {
-							overallOscAmplitudeNow += overallOscillatorAmplitudeIncrement;
-							output = multiply_32x32_rshift32_rounded(output, overallOscAmplitudeNow) << 1;
-						}
-						sound->saturate(&output, &lastSaturationTanHWorkingValue[0]);
-						((StereoSample*)outputSample)->addMono(output);
-						outputSample += 2;
-					} while (++oscBufferPos != oscBufferEnd);
+					if (!soundRenderingInStereo) {
+						do {
+							*outputSample += getTanHAntialiased(*oscBufferPos, &workL, satAmt) << shiftAmt;
+							outputSample++;
+						} while (++oscBufferPos != oscBufferEnd);
+					}
+					else if (doPanning) {
+						do {
+							int32_t output = getTanHAntialiased(*oscBufferPos, &workL, satAmt) << shiftAmt;
+							((StereoSample*)outputSample)->addPannedMono(output, amplitudeL, amplitudeR);
+							outputSample += 2;
+						} while (++oscBufferPos != oscBufferEnd);
+					}
+					else {
+						do {
+							int32_t output = getTanHAntialiased(*oscBufferPos, &workL, satAmt) << shiftAmt;
+							((StereoSample*)outputSample)->addMono(output);
+							outputSample += 2;
+						} while (++oscBufferPos != oscBufferEnd);
+					}
 				}
+				lastSaturationTanHWorkingValue[0] = workL;
 			}
 		}
 	}

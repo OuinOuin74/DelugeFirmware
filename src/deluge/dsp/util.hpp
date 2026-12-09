@@ -18,6 +18,9 @@
 #include "deluge/util/functions.h"
 #include <algorithm>
 #include <cmath>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 namespace deluge::dsp {
 /**
@@ -62,33 +65,66 @@ inline q31_t polynomialOscillatorApproximation(q31_t x) {
 	return out;
 }
 
-inline void foldBufferPolyApproximation(q31_t* startSample, q31_t* endSample, q31_t level) {
-	q31_t* currentSample = startSample;
+inline void foldBufferPolyApproximation(q31_t* __restrict__ startSample, q31_t* endSample, q31_t level) {
+	q31_t* __restrict__ currentSample = startSample;
 	q31_t foldLevel = add_saturation(level, FOLD_MIN);
 
-	do {
+#if defined(__ARM_NEON)
+	const int32x4_t vFoldLevel = vdupq_n_s32(foldLevel);
+	const int32x4_t vThreeFourths = vdupq_n_s32(THREE_FOURTHS);
+	while (currentSample + 4 <= endSample) {
+		int32x4_t vC = vld1q_s32(currentSample);
+		int32x4_t vX = vqshlq_n_s32(vshrq_n_s32(vqdmulhq_s32(vFoldLevel, vC), 1), 8);
+
+		int32x4_t vX2 = vqdmulhq_s32(vX, vX);
+		int32x4_t vX3 = vqdmulhq_s32(vX2, vX);
+		int32x4_t vR1 = vshlq_n_s32(vsubq_s32(vshrq_n_s32(vqdmulhq_s32(vThreeFourths, vX), 1), vX3), 3);
+
+		int32x4_t vR2 = vqdmulhq_s32(vR1, vR1);
+		int32x4_t vR3 = vqdmulhq_s32(vR2, vR1);
+		int32x4_t vOut = vshlq_n_s32(vsubq_s32(vshrq_n_s32(vqdmulhq_s32(vThreeFourths, vR1), 1), vR3), 3);
+
+		vst1q_s32(currentSample, vshrq_n_s32(vOut, 7));
+		currentSample += 4;
+	}
+#endif
+	while (currentSample < endSample) {
 		q31_t c = *currentSample;
 
-		q31_t x = lshiftAndSaturateUnknown(multiply_32x32_rshift32(foldLevel, c), 8);
+		q31_t x = lshiftAndSaturate<8>(multiply_32x32_rshift32(foldLevel, c));
 
 		// volume compensation
 		*currentSample = polynomialOscillatorApproximation(x) >> 7;
 
 		currentSample += 1;
-	} while (currentSample < endSample);
+	}
 }
 /**
  * foldBuffer folds a whole buffer. Works for stereo too
  */
-inline void foldBuffer(q31_t* startSample, q31_t* endSample, q31_t foldLevel) {
-	q31_t* currentSample = startSample;
-	do {
+inline void foldBuffer(q31_t* __restrict__ startSample, q31_t* endSample, q31_t foldLevel) {
+	q31_t* __restrict__ currentSample = startSample;
+#if defined(__ARM_NEON)
+	const int32x4_t vZero = vdupq_n_s32(0);
+	const int32x4_t vMax = vdupq_n_s32(foldLevel >> 8);
+	const int32x4_t vFoldLevel = vdupq_n_s32(foldLevel);
+	while (currentSample + 4 <= endSample) {
+		int32x4_t vIn = vld1q_s32(currentSample);
+		int32x4_t vExtra =
+		    vaddq_s32(vmaxq_s32(vsubq_s32(vIn, vMax), vZero), vminq_s32(vaddq_s32(vIn, vMax), vZero));
+		int32x4_t vOuts = vsubq_s32(vshlq_n_s32(vExtra, 1), vIn);
+		int32x4_t vRes = vaddq_s32(vOuts, vshlq_n_s32(vqdmulhq_s32(vOuts, vFoldLevel), 1));
+		vst1q_s32(currentSample, vRes);
+		currentSample += 4;
+	}
+#endif
+	while (currentSample < endSample) {
 		q31_t outs = fold(*currentSample, foldLevel);
 		// volume compensation
 		*currentSample = outs + 4 * multiply_32x32_rshift32(outs, foldLevel);
 
 		currentSample += 1;
-	} while (currentSample < endSample);
+	}
 }
 
 inline q31_t toQ31Saturating(float scaled) {

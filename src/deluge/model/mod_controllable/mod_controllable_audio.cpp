@@ -968,49 +968,104 @@ void ModControllableAudio::processSRRAndBitcrushing(StereoSample* buffer, int32_
 		int32_t highSampleRateIncrement = ((uint32_t)0xFFFFFFFF / (lowSampleRateIncrement >> 6)) << 6;
 		// int32_t highSampleRateIncrement = getExp(4194304, -(int32_t)(positivePreset >> 3)); // This would work too
 
-		StereoSample* currentSample = buffer;
+		StereoSample* __restrict__ currentSample = buffer;
+		uint32_t lowPos = lowSampleRatePos;
+		uint32_t highPos = highSampleRatePos;
+#if defined(__ARM_NEON)
+		int32x2_t vLastSample = vld1_s32(&lastSample.l);
+		int32x2_t vGrabbed = vld1_s32(&grabbedSample.l);
+		int32x2_t vLastGrabbed = vld1_s32(&lastGrabbedSample.l);
+		const int32x2_t vBitCrushMask = vdup_n_s32(static_cast<int32_t>(bitCrushMaskForSRR));
+		do {
+			int32x2_t vCur = vld1_s32(&currentSample->l);
+
+			// Convert down.
+			// If time to "grab" another sample for down-conversion...
+			if (lowPos < 4194304) {
+				int32_t strength2 = static_cast<int32_t>(lowPos);
+				int32_t strength1 = 4194303 - strength2;
+
+				vLastGrabbed = vGrabbed; // What was current is now last
+				int32x2_t vDown = vshr_n_s32(
+				    vadd_s32(vqrdmulh_s32(vLastSample, vdup_n_s32(strength1 << 9)),
+				             vqrdmulh_s32(vCur, vdup_n_s32(strength2 << 9))),
+				    1);
+				vGrabbed = vand_s32(vDown, vBitCrushMask);
+
+				// Set the "time" at which we want to "grab" our next sample for down-conversion.
+				lowPos += lowSampleRateIncrement;
+
+				// "Re-sync" the up-conversion spinner.
+				highPos = multiply_32x32_rshift32_rounded(lowPos & 4194303, highSampleRateIncrement << 8) << 2;
+			}
+			lowPos -= 4194304; // We're one step closer to grabbing our next sample for down-conversion
+			vLastSample = vCur;
+
+			// Convert up
+			int32_t strength2 =
+			    static_cast<int32_t>(std::min(highPos, (uint32_t)4194303)); // Would only overshoot if rate raised
+			int32_t strength1 = 4194303 - strength2;
+			int32x2_t vOut = vshl_n_s32(
+			    vadd_s32(vqrdmulh_s32(vLastGrabbed, vdup_n_s32(strength1 << 9)),
+			             vqrdmulh_s32(vGrabbed, vdup_n_s32(strength2 << 9))),
+			    1);
+			vst1_s32(&currentSample->l, vOut);
+
+			highPos += highSampleRateIncrement;
+		} while (++currentSample != bufferEnd);
+
+		vst1_s32(&lastSample.l, vLastSample);
+		vst1_s32(&grabbedSample.l, vGrabbed);
+		vst1_s32(&lastGrabbedSample.l, vLastGrabbed);
+#else
+		StereoSample localLastSample = lastSample;
+		StereoSample localGrabbed = grabbedSample;
+		StereoSample localLastGrabbed = lastGrabbedSample;
 		do {
 
 			// Convert down.
 			// If time to "grab" another sample for down-conversion...
-			if (lowSampleRatePos < 4194304) {
-				int32_t strength2 = lowSampleRatePos;
+			if (lowPos < 4194304) {
+				int32_t strength2 = static_cast<int32_t>(lowPos);
 				int32_t strength1 = 4194303 - strength2;
 
-				lastGrabbedSample = grabbedSample; // What was current is now last
-				grabbedSample.l = multiply_32x32_rshift32_rounded(lastSample.l, strength1 << 9)
-				                  + multiply_32x32_rshift32_rounded(currentSample->l, strength2 << 9);
-				grabbedSample.r = multiply_32x32_rshift32_rounded(lastSample.r, strength1 << 9)
-				                  + multiply_32x32_rshift32_rounded(currentSample->r, strength2 << 9);
-				grabbedSample.l &= bitCrushMaskForSRR;
-				grabbedSample.r &= bitCrushMaskForSRR;
+				localLastGrabbed = localGrabbed; // What was current is now last
+				localGrabbed.l = multiply_32x32_rshift32_rounded(localLastSample.l, strength1 << 9)
+				                 + multiply_32x32_rshift32_rounded(currentSample->l, strength2 << 9);
+				localGrabbed.r = multiply_32x32_rshift32_rounded(localLastSample.r, strength1 << 9)
+				                 + multiply_32x32_rshift32_rounded(currentSample->r, strength2 << 9);
+				localGrabbed.l &= bitCrushMaskForSRR;
+				localGrabbed.r &= bitCrushMaskForSRR;
 
 				// Set the "time" at which we want to "grab" our next sample for down-conversion.
-				lowSampleRatePos += lowSampleRateIncrement;
+				lowPos += lowSampleRateIncrement;
 
 				// "Re-sync" the up-conversion spinner.
-				// I previously had it using strength2 instead of "lowSampleRatePos & 16777215", but that just works
-				// better. Ah, writing the massive explanation would take ages.
-				highSampleRatePos =
-				    multiply_32x32_rshift32_rounded(lowSampleRatePos & 4194303, highSampleRateIncrement << 8) << 2;
+				highPos = multiply_32x32_rshift32_rounded(lowPos & 4194303, highSampleRateIncrement << 8) << 2;
 			}
-			lowSampleRatePos -= 4194304; // We're one step closer to grabbing our next sample for down-conversion
-			lastSample = *currentSample;
+			lowPos -= 4194304; // We're one step closer to grabbing our next sample for down-conversion
+			localLastSample = *currentSample;
 
 			// Convert up
 			int32_t strength2 =
-			    std::min(highSampleRatePos,
-			             (uint32_t)4194303); // Would only overshoot if we raised the sample rate during playback
+			    static_cast<int32_t>(std::min(highPos, (uint32_t)4194303)); // Would only overshoot if rate raised
 			int32_t strength1 = 4194303 - strength2;
-			currentSample->l = (multiply_32x32_rshift32_rounded(lastGrabbedSample.l, strength1 << 9)
-			                    + multiply_32x32_rshift32_rounded(grabbedSample.l, strength2 << 9))
+			currentSample->l = (multiply_32x32_rshift32_rounded(localLastGrabbed.l, strength1 << 9)
+			                    + multiply_32x32_rshift32_rounded(localGrabbed.l, strength2 << 9))
 			                   << 2;
-			currentSample->r = (multiply_32x32_rshift32_rounded(lastGrabbedSample.r, strength1 << 9)
-			                    + multiply_32x32_rshift32_rounded(grabbedSample.r, strength2 << 9))
+			currentSample->r = (multiply_32x32_rshift32_rounded(localLastGrabbed.r, strength1 << 9)
+			                    + multiply_32x32_rshift32_rounded(localGrabbed.r, strength2 << 9))
 			                   << 2;
 
-			highSampleRatePos += highSampleRateIncrement;
+			highPos += highSampleRateIncrement;
 		} while (++currentSample != bufferEnd);
+
+		lastSample = localLastSample;
+		grabbedSample = localGrabbed;
+		lastGrabbedSample = localLastGrabbed;
+#endif
+		lowSampleRatePos = lowPos;
+		highSampleRatePos = highPos;
 	}
 	else {
 		sampleRateReductionOnLastTime = false;

@@ -27,8 +27,8 @@ public:
 	SVFilter() = default;
 	// returns a compensatory gain value
 	q31_t setConfig(q31_t hpfFrequency, q31_t hpfResonance, FilterMode lpfMode, q31_t lpfMorph, q31_t filterGain);
-	void doFilter(q31_t* startSample, q31_t* endSample, int32_t sampleIncrememt);
-	void doFilterStereo(q31_t* startSample, q31_t* endSample);
+	void doFilter(q31_t* __restrict__ startSample, q31_t* endSample, int32_t sampleIncrememt);
+	void doFilterStereo(q31_t* __restrict__ startSample, q31_t* endSample);
 	void resetFilter() {
 		l = (SVFState){0, 0};
 		r = (SVFState){0, 0};
@@ -39,8 +39,20 @@ private:
 		q31_t low;
 		q31_t band;
 	};
-	template <bool isBandMode>
-	[[gnu::always_inline]] inline q31_t doSVF(q31_t input, q31_t& low, q31_t& band) const;
+	enum class SVFOutputMode : uint8_t { Notch, BandLow, BandHigh };
+	struct SVFCoeffs {
+		q31_t in;
+		q31_t fc;
+		q31_t q;
+		q31_t c_low;
+		q31_t c_band;
+		q31_t c_high;
+	};
+	[[gnu::always_inline]] inline SVFCoeffs loadCoeffs() const {
+		return {.in = in, .fc = fc, .q = q, .c_low = c_low, .c_band = c_band, .c_high = c_high};
+	}
+	template <SVFOutputMode Mode>
+	[[gnu::always_inline]] static inline q31_t doSVF(q31_t input, q31_t& low, q31_t& band, const SVFCoeffs& c);
 	SVFState l;
 	SVFState r;
 

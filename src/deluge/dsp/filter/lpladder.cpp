@@ -174,23 +174,25 @@ q31_t LpLadderFilter::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMo
 	return filterGain;
 }
 
-[[gnu::hot]] void LpLadderFilter::doFilter(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement) {
-	const bool saturateInput = (morph > 0 || processedResonance > 510000000);
+[[gnu::hot]] void LpLadderFilter::doFilter(q31_t* __restrict__ startSample, q31_t* endSample, int32_t sampleIncrement) {
+	const LpCoeffs c = loadCoeffs();
+	const bool saturateInput = (c.morph > 0 || c.processedResonance > 510000000);
+	LpLadderState localL = l;
 
 	// Half ladder
 	if (lpfMode == FilterMode::TRANSISTOR_12DB) {
 		// Analog frequency drift is heavily lowpassed (~55Hz, >>7 time constant), so update per block
-		q31_t noisy_m = stepNoisyMoveability(l);
-		q31_t* currentSample = startSample;
+		q31_t noisy_m = stepNoisyMoveability(localL, c.moveability);
+		q31_t* __restrict__ currentSample = startSample;
 		if (saturateInput) {
 			do {
-				*currentSample = do12dBLPFOnSample<true>(*currentSample, l, noisy_m);
+				*currentSample = do12dBLPFOnSample<true>(*currentSample, localL, noisy_m, c);
 				currentSample += sampleIncrement;
 			} while (currentSample < endSample);
 		}
 		else {
 			do {
-				*currentSample = do12dBLPFOnSample<false>(*currentSample, l, noisy_m);
+				*currentSample = do12dBLPFOnSample<false>(*currentSample, localL, noisy_m, c);
 				currentSample += sampleIncrement;
 			} while (currentSample < endSample);
 		}
@@ -198,17 +200,17 @@ q31_t LpLadderFilter::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMo
 
 	// Full ladder (regular)
 	else if (lpfMode == FilterMode::TRANSISTOR_24DB) {
-		q31_t noisy_m = stepNoisyMoveability(l);
-		q31_t* currentSample = startSample;
+		q31_t noisy_m = stepNoisyMoveability(localL, c.moveability);
+		q31_t* __restrict__ currentSample = startSample;
 		if (saturateInput) {
 			do {
-				*currentSample = do24dBLPFOnSample<true>(*currentSample, l, noisy_m);
+				*currentSample = do24dBLPFOnSample<true>(*currentSample, localL, noisy_m, c);
 				currentSample += sampleIncrement;
 			} while (currentSample < endSample);
 		}
 		else {
 			do {
-				*currentSample = do24dBLPFOnSample<false>(*currentSample, l, noisy_m);
+				*currentSample = do24dBLPFOnSample<false>(*currentSample, localL, noisy_m, c);
 				currentSample += sampleIncrement;
 			} while (currentSample < endSample);
 		}
@@ -217,57 +219,63 @@ q31_t LpLadderFilter::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMo
 	// Full ladder (drive)
 	else if (lpfMode == FilterMode::TRANSISTOR_24DB_DRIVE) {
 		if (doOversampling) {
-			q31_t* currentSample = startSample;
+			q31_t* __restrict__ currentSample = startSample;
 			if (saturateInput) {
 				do {
-					doDriveLPFOnSample<true>(*currentSample, l);
-					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(*currentSample, l);
+					doDriveLPFOnSample<true>(*currentSample, localL, c);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(*currentSample, localL, c);
 					*currentSample = getTanHUnknown(outputSampleToKeep, 4);
 					currentSample += sampleIncrement;
 				} while (currentSample < endSample);
 			}
 			else {
 				do {
-					doDriveLPFOnSample<false>(*currentSample, l);
-					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(*currentSample, l);
+					doDriveLPFOnSample<false>(*currentSample, localL, c);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(*currentSample, localL, c);
 					*currentSample = getTanHUnknown(outputSampleToKeep, 4);
 					currentSample += sampleIncrement;
 				} while (currentSample < endSample);
 			}
 		}
 		else {
-			q31_t* currentSample = startSample;
+			q31_t* __restrict__ currentSample = startSample;
 			if (saturateInput) {
 				do {
-					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(*currentSample, l);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(*currentSample, localL, c);
 					*currentSample = getTanHUnknown(outputSampleToKeep, 4);
 					currentSample += sampleIncrement;
 				} while (currentSample < endSample);
 			}
 			else {
 				do {
-					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(*currentSample, l);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(*currentSample, localL, c);
 					*currentSample = getTanHUnknown(outputSampleToKeep, 4);
 					currentSample += sampleIncrement;
 				} while (currentSample < endSample);
 			}
 		}
 	}
+	l = localL;
 }
-[[gnu::hot]] void LpLadderFilter::doFilterStereo(q31_t* startSample, q31_t* endSample) {
-	const bool saturateInput = (morph > 0 || processedResonance > 510000000);
+[[gnu::hot]] void LpLadderFilter::doFilterStereo(q31_t* __restrict__ startSample, q31_t* endSample) {
+	const LpCoeffs c = loadCoeffs();
+	const bool saturateInput = (c.morph > 0 || c.processedResonance > 510000000);
 
 	// Half ladder
 	if (lpfMode == FilterMode::TRANSISTOR_12DB) {
-		q31_t noisy_m_l = stepNoisyMoveability(l);
-		q31_t noisy_m_r = stepNoisyMoveability(r);
-		q31_t* currentSample = startSample;
+		q31_t noisy_m_l = stepNoisyMoveability(l, c.moveability);
+		q31_t noisy_m_r = stepNoisyMoveability(r, c.moveability);
+		q31_t* __restrict__ currentSample = startSample;
 		if (saturateInput) {
+			LpLadderState localL = l;
+			LpLadderState localR = r;
 			do {
-				currentSample[0] = do12dBLPFOnSample<true>(currentSample[0], l, noisy_m_l);
-				currentSample[1] = do12dBLPFOnSample<true>(currentSample[1], r, noisy_m_r);
+				currentSample[0] = do12dBLPFOnSample<true>(currentSample[0], localL, noisy_m_l, c);
+				currentSample[1] = do12dBLPFOnSample<true>(currentSample[1], localR, noisy_m_r, c);
 				currentSample += 2;
 			} while (currentSample < endSample);
+			l = localL;
+			r = localR;
 		}
 		else {
 #if defined(__ARM_NEON)
@@ -276,11 +284,11 @@ q31_t LpLadderFilter::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMo
 			int32x2_t mem2 = {l.lpfLPF2.memory, r.lpfLPF2.memory};
 			int32x2_t mem3 = {l.lpfLPF3.memory, r.lpfLPF3.memory};
 			const int32x2_t vM = {noisy_m_l, noisy_m_r};
-			const int32x2_t vFb1 = vdup_n_s32(lpf1Feedback);
-			const int32x2_t vFb2 = vdup_n_s32(lpf2Feedback);
-			const int32x2_t vDiv1p = vdup_n_s32(divideBy1PlusTannedFrequency);
-			const int32x2_t vRes = vdup_n_s32(processedResonance);
-			const int32x2_t vDivTotal = vdup_n_s32(divideByTotalMoveabilityAndProcessedResonance);
+			const int32x2_t vFb1 = vdup_n_s32(c.lpf1Feedback);
+			const int32x2_t vFb2 = vdup_n_s32(c.lpf2Feedback);
+			const int32x2_t vDiv1p = vdup_n_s32(c.divideBy1PlusTannedFrequency);
+			const int32x2_t vRes = vdup_n_s32(c.processedResonance);
+			const int32x2_t vDivTotal = vdup_n_s32(c.divideByTotalMoveabilityAndProcessedResonance);
 
 			do {
 				int32x2_t vIn = vld1_s32(currentSample);
@@ -314,26 +322,34 @@ q31_t LpLadderFilter::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMo
 			l.lpfLPF3.memory = vget_lane_s32(mem3, 0);
 			r.lpfLPF3.memory = vget_lane_s32(mem3, 1);
 #else
+			LpLadderState localL = l;
+			LpLadderState localR = r;
 			do {
-				currentSample[0] = do12dBLPFOnSample<false>(currentSample[0], l, noisy_m_l);
-				currentSample[1] = do12dBLPFOnSample<false>(currentSample[1], r, noisy_m_r);
+				currentSample[0] = do12dBLPFOnSample<false>(currentSample[0], localL, noisy_m_l, c);
+				currentSample[1] = do12dBLPFOnSample<false>(currentSample[1], localR, noisy_m_r, c);
 				currentSample += 2;
 			} while (currentSample < endSample);
+			l = localL;
+			r = localR;
 #endif
 		}
 	}
 
 	// Full ladder (regular)
 	else if (lpfMode == FilterMode::TRANSISTOR_24DB) {
-		q31_t noisy_m_l = stepNoisyMoveability(l);
-		q31_t noisy_m_r = stepNoisyMoveability(r);
-		q31_t* currentSample = startSample;
+		q31_t noisy_m_l = stepNoisyMoveability(l, c.moveability);
+		q31_t noisy_m_r = stepNoisyMoveability(r, c.moveability);
+		q31_t* __restrict__ currentSample = startSample;
 		if (saturateInput) {
+			LpLadderState localL = l;
+			LpLadderState localR = r;
 			do {
-				currentSample[0] = do24dBLPFOnSample<true>(currentSample[0], l, noisy_m_l);
-				currentSample[1] = do24dBLPFOnSample<true>(currentSample[1], r, noisy_m_r);
+				currentSample[0] = do24dBLPFOnSample<true>(currentSample[0], localL, noisy_m_l, c);
+				currentSample[1] = do24dBLPFOnSample<true>(currentSample[1], localR, noisy_m_r, c);
 				currentSample += 2;
 			} while (currentSample < endSample);
+			l = localL;
+			r = localR;
 		}
 		else {
 #if defined(__ARM_NEON)
@@ -343,12 +359,12 @@ q31_t LpLadderFilter::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMo
 			int32x2_t mem3 = {l.lpfLPF3.memory, r.lpfLPF3.memory};
 			int32x2_t mem4 = {l.lpfLPF4.memory, r.lpfLPF4.memory};
 			const int32x2_t vM = {noisy_m_l, noisy_m_r};
-			const int32x2_t vFb1 = vdup_n_s32(lpf1Feedback);
-			const int32x2_t vFb2 = vdup_n_s32(lpf2Feedback);
-			const int32x2_t vFb3 = vdup_n_s32(lpf3Feedback);
-			const int32x2_t vDiv1p = vdup_n_s32(divideBy1PlusTannedFrequency);
-			const int32x2_t vRes = vdup_n_s32(processedResonance);
-			const int32x2_t vDivTotal = vdup_n_s32(divideByTotalMoveabilityAndProcessedResonance);
+			const int32x2_t vFb1 = vdup_n_s32(c.lpf1Feedback);
+			const int32x2_t vFb2 = vdup_n_s32(c.lpf2Feedback);
+			const int32x2_t vFb3 = vdup_n_s32(c.lpf3Feedback);
+			const int32x2_t vDiv1p = vdup_n_s32(c.divideBy1PlusTannedFrequency);
+			const int32x2_t vRes = vdup_n_s32(c.processedResonance);
+			const int32x2_t vDivTotal = vdup_n_s32(c.divideByTotalMoveabilityAndProcessedResonance);
 
 			do {
 				int32x2_t vIn = vld1_s32(currentSample);
@@ -389,88 +405,97 @@ q31_t LpLadderFilter::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMo
 			l.lpfLPF4.memory = vget_lane_s32(mem4, 0);
 			r.lpfLPF4.memory = vget_lane_s32(mem4, 1);
 #else
+			LpLadderState localL = l;
+			LpLadderState localR = r;
 			do {
-				currentSample[0] = do24dBLPFOnSample<false>(currentSample[0], l, noisy_m_l);
-				currentSample[1] = do24dBLPFOnSample<false>(currentSample[1], r, noisy_m_r);
+				currentSample[0] = do24dBLPFOnSample<false>(currentSample[0], localL, noisy_m_l, c);
+				currentSample[1] = do24dBLPFOnSample<false>(currentSample[1], localR, noisy_m_r, c);
 				currentSample += 2;
 			} while (currentSample < endSample);
+			l = localL;
+			r = localR;
 #endif
 		}
 	}
 
 	// Full ladder (drive)
 	else if (lpfMode == FilterMode::TRANSISTOR_24DB_DRIVE) {
+		LpLadderState localL = l;
+		LpLadderState localR = r;
 		if (doOversampling) {
-			q31_t* currentSample = startSample;
+			q31_t* __restrict__ currentSample = startSample;
 			if (saturateInput) {
 				do {
-					doDriveLPFOnSample<true>(currentSample[0], l);
-					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[0], l);
+					doDriveLPFOnSample<true>(currentSample[0], localL, c);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[0], localL, c);
 					currentSample[0] = getTanHUnknown(outputSampleToKeep, 4);
 
-					doDriveLPFOnSample<true>(currentSample[1], r);
-					outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[1], r);
+					doDriveLPFOnSample<true>(currentSample[1], localR, c);
+					outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[1], localR, c);
 					currentSample[1] = getTanHUnknown(outputSampleToKeep, 4);
 					currentSample += 2;
 				} while (currentSample < endSample);
 			}
 			else {
 				do {
-					doDriveLPFOnSample<false>(currentSample[0], l);
-					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[0], l);
+					doDriveLPFOnSample<false>(currentSample[0], localL, c);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[0], localL, c);
 					currentSample[0] = getTanHUnknown(outputSampleToKeep, 4);
 
-					doDriveLPFOnSample<false>(currentSample[1], r);
-					outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[1], r);
+					doDriveLPFOnSample<false>(currentSample[1], localR, c);
+					outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[1], localR, c);
 					currentSample[1] = getTanHUnknown(outputSampleToKeep, 4);
 					currentSample += 2;
 				} while (currentSample < endSample);
 			}
 		}
 		else {
-			q31_t* currentSample = startSample;
+			q31_t* __restrict__ currentSample = startSample;
 			if (saturateInput) {
 				do {
-					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[0], l);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[0], localL, c);
 					currentSample[0] = getTanHUnknown(outputSampleToKeep, 4);
 
-					outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[1], r);
+					outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[1], localR, c);
 					currentSample[1] = getTanHUnknown(outputSampleToKeep, 4);
 					currentSample += 2;
 				} while (currentSample < endSample);
 			}
 			else {
 				do {
-					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[0], l);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[0], localL, c);
 					currentSample[0] = getTanHUnknown(outputSampleToKeep, 4);
 
-					outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[1], r);
+					outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[1], localR, c);
 					currentSample[1] = getTanHUnknown(outputSampleToKeep, 4);
 					currentSample += 2;
 				} while (currentSample < endSample);
 			}
 		}
+		l = localL;
+		r = localR;
 	}
 }
 template <bool SaturateInput>
 [[gnu::always_inline]] inline q31_t LpLadderFilter::do12dBLPFOnSample(q31_t input, LpLadderState& state,
-                                                                      q31_t noisy_m) {
-	q31_t feedbacksSum = state.lpfLPF1.getFeedbackOutput(lpf1Feedback) + state.lpfLPF2.getFeedbackOutput(lpf2Feedback)
-	                     + state.lpfLPF3.getFeedbackOutput(divideBy1PlusTannedFrequency);
-	q31_t x = scaleInput<SaturateInput>(input, feedbacksSum);
+                                                                      q31_t noisy_m, const LpCoeffs& c) {
+	q31_t feedbacksSum = state.lpfLPF1.getFeedbackOutput(c.lpf1Feedback)
+	                     + state.lpfLPF2.getFeedbackOutput(c.lpf2Feedback)
+	                     + state.lpfLPF3.getFeedbackOutput(c.divideBy1PlusTannedFrequency);
+	q31_t x = scaleInput<SaturateInput>(input, feedbacksSum, c);
 
 	return state.lpfLPF3.doAPF(state.lpfLPF2.doFilter(state.lpfLPF1.doFilter(x, noisy_m), noisy_m), noisy_m) << 1;
 }
 template <bool SaturateInput>
 [[gnu::always_inline]] inline q31_t LpLadderFilter::do24dBLPFOnSample(q31_t input, LpLadderState& state,
-                                                                      q31_t noisy_m) {
-	q31_t feedbacksSum = (state.lpfLPF1.getFeedbackOutputWithoutLshift(lpf1Feedback)
-	                      + state.lpfLPF2.getFeedbackOutputWithoutLshift(lpf2Feedback)
-	                      + state.lpfLPF3.getFeedbackOutputWithoutLshift(lpf3Feedback)
-	                      + state.lpfLPF4.getFeedbackOutputWithoutLshift(divideBy1PlusTannedFrequency))
+                                                                      q31_t noisy_m, const LpCoeffs& c) {
+	q31_t feedbacksSum = (state.lpfLPF1.getFeedbackOutputWithoutLshift(c.lpf1Feedback)
+	                      + state.lpfLPF2.getFeedbackOutputWithoutLshift(c.lpf2Feedback)
+	                      + state.lpfLPF3.getFeedbackOutputWithoutLshift(c.lpf3Feedback)
+	                      + state.lpfLPF4.getFeedbackOutputWithoutLshift(c.divideBy1PlusTannedFrequency))
 	                     << 2;
 
-	q31_t x = scaleInput<SaturateInput>(input, feedbacksSum);
+	q31_t x = scaleInput<SaturateInput>(input, feedbacksSum, c);
 
 	return state.lpfLPF4.doFilter(
 	           state.lpfLPF3.doFilter(state.lpfLPF2.doFilter(state.lpfLPF1.doFilter(x, noisy_m), noisy_m), noisy_m),
@@ -479,26 +504,27 @@ template <bool SaturateInput>
 }
 
 template <bool SaturateInput>
-[[gnu::always_inline]] inline q31_t LpLadderFilter::doDriveLPFOnSample(q31_t input, LpLadderState& state) {
+[[gnu::always_inline]] inline q31_t LpLadderFilter::doDriveLPFOnSample(q31_t input, LpLadderState& state,
+                                                                       const LpCoeffs& c) {
 	// For drive filter, apply heavily lowpassed noise to the filter frequency for analog character
-	q31_t noisy_m = stepNoisyMoveability(state);
+	q31_t noisy_m = stepNoisyMoveability(state, c.moveability);
 
-	q31_t feedbacksSum = (state.lpfLPF1.getFeedbackOutputWithoutLshift(lpf1Feedback)
-	                      + state.lpfLPF2.getFeedbackOutputWithoutLshift(lpf2Feedback)
-	                      + state.lpfLPF3.getFeedbackOutputWithoutLshift(lpf3Feedback)
-	                      + state.lpfLPF4.getFeedbackOutputWithoutLshift(divideBy1PlusTannedFrequency))
+	q31_t feedbacksSum = (state.lpfLPF1.getFeedbackOutputWithoutLshift(c.lpf1Feedback)
+	                      + state.lpfLPF2.getFeedbackOutputWithoutLshift(c.lpf2Feedback)
+	                      + state.lpfLPF3.getFeedbackOutputWithoutLshift(c.lpf3Feedback)
+	                      + state.lpfLPF4.getFeedbackOutputWithoutLshift(c.divideBy1PlusTannedFrequency))
 	                     << 2;
 
 	// Saturate feedback
 	feedbacksSum = getTanHUnknown(feedbacksSum, 7);
 
 	// We don't saturate the input anymore, because that's the place where we'd get the most aliasing!
-	q31_t x = scaleInput<SaturateInput>(input, feedbacksSum);
+	q31_t x = scaleInput<SaturateInput>(input, feedbacksSum, c);
 
 	q31_t a = state.lpfLPF1.doFilter(x, noisy_m);
 	q31_t b = state.lpfLPF2.doFilter(a, noisy_m);
-	q31_t c = state.lpfLPF3.doFilter(b, noisy_m);
-	q31_t d = state.lpfLPF4.doFilter(c, noisy_m) << 1;
+	q31_t cStage = state.lpfLPF3.doFilter(b, noisy_m);
+	q31_t d = state.lpfLPF4.doFilter(cStage, noisy_m) << 1;
 
 	return d;
 }

@@ -70,35 +70,40 @@ q31_t HpLadderFilter::setConfig(q31_t hpfFrequency, q31_t hpfResonance, FilterMo
 	return filterGain;
 }
 template <int SaturationMode, bool HasMorph>
-void HpLadderFilter::doFilterLoop(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement, q31_t fixedFc) {
-	q31_t* currentSample = startSample;
+void HpLadderFilter::doFilterLoop(q31_t* __restrict__ startSample, q31_t* endSample, int32_t sampleIncrement,
+                                  q31_t fixedFc) {
+	const HpCoeffs c = loadCoeffs();
+	HPLadderState localL = l;
+	q31_t* __restrict__ currentSample = startSample;
 	q31_t lastA = 0;
 	do {
-		*currentSample = doHPF<SaturationMode, HasMorph>(*currentSample, l, fixedFc, lastA);
+		*currentSample = doHPF<SaturationMode, HasMorph>(*currentSample, localL, fixedFc, lastA, c);
 		currentSample += sampleIncrement;
 	} while (currentSample < endSample);
 	if constexpr (SaturationMode < 2) {
-		l.hpfLastWorkingValue = (uint32_t)lshiftAndSaturate<2>(lastA) + 2147483648u;
+		localL.hpfLastWorkingValue = (uint32_t)lshiftAndSaturate<2>(lastA) + 2147483648u;
 	}
+	l = localL;
 }
 
 template <int SaturationMode, bool HasMorph>
-void HpLadderFilter::doFilterStereoLoop(q31_t* startSample, q31_t* endSample, q31_t fixedFc) {
+void HpLadderFilter::doFilterStereoLoop(q31_t* __restrict__ startSample, q31_t* endSample, q31_t fixedFc) {
+	const HpCoeffs c = loadCoeffs();
 #if defined(__ARM_NEON)
 	if constexpr (SaturationMode == 0) {
 		// Pure linear stereo HP ladder in NEON (both channels simultaneously, zero NEON->ARM stalls)
-		q31_t* currentSample = startSample;
+		q31_t* __restrict__ currentSample = startSample;
 		int32x2_t memHPF1 = {l.hpfHPF1.memory, r.hpfHPF1.memory};
 		int32x2_t memLPF1 = {l.hpfLPF1.memory, r.hpfLPF1.memory};
 		int32x2_t memHPF3 = {l.hpfHPF3.memory, r.hpfHPF3.memory};
 
 		const int32x2_t vFc = vdup_n_s32(fixedFc);
-		const int32x2_t vMorph = vdup_n_s32(morph_);
+		const int32x2_t vMorph = vdup_n_s32(c.morph);
 		const int32x2_t vLowerLimit = vdup_n_s32(-(ONE_Q31 >> 8));
-		const int32x2_t vHpf3Fb = vdup_n_s32(hpfHPF3Feedback);
-		const int32x2_t vLpf1Fb = vdup_n_s32(hpfLPF1Feedback);
-		const int32x2_t vDivTotal = vdup_n_s32(divideByTotalMoveability);
-		const int32x2_t vDivRes = vdup_n_s32(hpfDivideByProcessedResonance);
+		const int32x2_t vHpf3Fb = vdup_n_s32(c.hpfHPF3Feedback);
+		const int32x2_t vLpf1Fb = vdup_n_s32(c.hpfLPF1Feedback);
+		const int32x2_t vDivTotal = vdup_n_s32(c.divideByTotalMoveability);
+		const int32x2_t vDivRes = vdup_n_s32(c.hpfDivideByProcessedResonance);
 
 		int32x2_t lastA = vdup_n_s32(0);
 		do {
@@ -150,21 +155,25 @@ void HpLadderFilter::doFilterStereoLoop(q31_t* startSample, q31_t* endSample, q3
 		return;
 	}
 #endif
-	q31_t* currentSample = startSample;
+	HPLadderState localL = l;
+	HPLadderState localR = r;
+	q31_t* __restrict__ currentSample = startSample;
 	q31_t lastAL = 0;
 	q31_t lastAR = 0;
 	do {
-		currentSample[0] = doHPF<SaturationMode, HasMorph>(currentSample[0], l, fixedFc, lastAL);
-		currentSample[1] = doHPF<SaturationMode, HasMorph>(currentSample[1], r, fixedFc, lastAR);
+		currentSample[0] = doHPF<SaturationMode, HasMorph>(currentSample[0], localL, fixedFc, lastAL, c);
+		currentSample[1] = doHPF<SaturationMode, HasMorph>(currentSample[1], localR, fixedFc, lastAR, c);
 		currentSample += 2;
 	} while (currentSample < endSample);
 	if constexpr (SaturationMode < 2) {
-		l.hpfLastWorkingValue = (uint32_t)lshiftAndSaturate<2>(lastAL) + 2147483648u;
-		r.hpfLastWorkingValue = (uint32_t)lshiftAndSaturate<2>(lastAR) + 2147483648u;
+		localL.hpfLastWorkingValue = (uint32_t)lshiftAndSaturate<2>(lastAL) + 2147483648u;
+		localR.hpfLastWorkingValue = (uint32_t)lshiftAndSaturate<2>(lastAR) + 2147483648u;
 	}
+	l = localL;
+	r = localR;
 }
 
-[[gnu::hot]] void HpLadderFilter::doFilter(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement) {
+[[gnu::hot]] void HpLadderFilter::doFilter(q31_t* __restrict__ startSample, q31_t* endSample, int32_t sampleIncrement) {
 	constexpr q31_t lower_limit = -(ONE_Q31 >> 8);
 	const q31_t fixedFc = std::max(fc, lower_limit);
 	const bool hasMorph = (morph_ != 0);
@@ -195,7 +204,7 @@ void HpLadderFilter::doFilterStereoLoop(q31_t* startSample, q31_t* endSample, q3
 	}
 }
 // filter an interleaved stereo buffer
-[[gnu::hot]] void HpLadderFilter::doFilterStereo(q31_t* startSample, q31_t* endSample) {
+[[gnu::hot]] void HpLadderFilter::doFilterStereo(q31_t* __restrict__ startSample, q31_t* endSample) {
 	constexpr q31_t lower_limit = -(ONE_Q31 >> 8);
 	const q31_t fixedFc = std::max(fc, lower_limit);
 	const bool hasMorph = (morph_ != 0);
@@ -227,21 +236,21 @@ void HpLadderFilter::doFilterStereoLoop(q31_t* startSample, q31_t* endSample, q3
 }
 template <int SaturationMode, bool HasMorph>
 [[gnu::always_inline]] inline q31_t HpLadderFilter::doHPF(q31_t input, HPLadderState& state, q31_t fixedFc,
-                                                          q31_t& lastA) {
+                                                          q31_t& lastA, const HpCoeffs& c) {
 	// inputs are only 16 bit so this is pretty small
 	// this limit was found experimentally as about the lowest fc can get without sounding broken
 	q31_t temp_fc = fixedFc;
 	if constexpr (HasMorph) {
 		constexpr q31_t lower_limit = -(ONE_Q31 >> 8);
-		temp_fc = std::max(multiply_accumulate_32x32_rshift32_rounded(fc, input << 4, morph_), lower_limit);
+		temp_fc = std::max(multiply_accumulate_32x32_rshift32_rounded(c.fc, input << 4, c.morph), lower_limit);
 	}
 
 	q31_t firstHPFOutput = input - state.hpfHPF1.doFilter(input, temp_fc);
 
 	q31_t feedbacksValue =
-	    state.hpfHPF3.getFeedbackOutput(hpfHPF3Feedback) + state.hpfLPF1.getFeedbackOutput(hpfLPF1Feedback);
+	    state.hpfHPF3.getFeedbackOutput(c.hpfHPF3Feedback) + state.hpfLPF1.getFeedbackOutput(c.hpfLPF1Feedback);
 
-	q31_t a = multiply_32x32_rshift32_rounded(divideByTotalMoveability, firstHPFOutput + feedbacksValue) << (4 + 1);
+	q31_t a = multiply_32x32_rshift32_rounded(c.divideByTotalMoveability, firstHPFOutput + feedbacksValue) << (4 + 1);
 
 	// Only saturate / anti-alias if lots of resonance (hoisted at block level)
 	if constexpr (SaturationMode == 2) {
@@ -257,7 +266,7 @@ template <int SaturationMode, bool HasMorph>
 	state.hpfLPF1.doFilter(a - state.hpfHPF3.doFilter(a, temp_fc), temp_fc);
 
 	// Normalization
-	a = multiply_32x32_rshift32_rounded(a, hpfDivideByProcessedResonance) << (8 - 1);
+	a = multiply_32x32_rshift32_rounded(a, c.hpfDivideByProcessedResonance) << (8 - 1);
 
 	return a;
 }
