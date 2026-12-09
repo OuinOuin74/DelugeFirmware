@@ -1961,14 +1961,15 @@ void View::drawOutputNameFromDetails(OutputType outputType, int32_t channel, int
 			blinkLed(led);
 		}
 
-		InstrumentClip* clip = NULL;
+		InstrumentClip* instrumentClip = NULL;
 		if (clip && clip->type == ClipType::INSTRUMENT) {
-			clip = (InstrumentClip*)clip;
+			instrumentClip = (InstrumentClip*)clip;
 		}
 
-		setLedState(LED::KEYBOARD, (clip && clip->onKeyboardScreen));
-		setLedState(LED::SCALE_MODE, (clip && clip->inScaleMode && clip->output->type != OutputType::KIT));
-		setLedState(LED::CROSS_SCREEN_EDIT, (clip && clip->wrapEditing));
+		setLedState(LED::KEYBOARD, (instrumentClip && instrumentClip->onKeyboardScreen));
+		setLedState(LED::SCALE_MODE,
+		            (instrumentClip && instrumentClip->inScaleMode && instrumentClip->output->type != OutputType::KIT));
+		setLedState(LED::CROSS_SCREEN_EDIT, (instrumentClip && instrumentClip->wrapEditing));
 	}
 
 	// hook to render display for OLED and 7SEG when in Automation Clip View
@@ -2031,15 +2032,15 @@ void View::drawOutputNameFromDetails(OutputType outputType, int32_t channel, int
 			nameToDraw = name;
 oledDrawString:
 #if OLED_MAIN_HEIGHT_PIXELS == 64
-			int32_t yPos = OLED_MAIN_TOPMOST_PIXEL + 32;
+			int32_t yPos = OLED_MAIN_TOPMOST_PIXEL + 30;
 #else
-			int32_t yPos = OLED_MAIN_TOPMOST_PIXEL + 21;
+			int32_t yPos = OLED_MAIN_TOPMOST_PIXEL + 17;
 #endif
 
 			int32_t textSpacingX = kTextTitleSpacingX;
 			int32_t textSpacingY = kTextTitleSizeY;
 
-			int32_t textLength = strlen(name);
+			int32_t textLength = strlen(nameToDraw);
 			int32_t stringLengthPixels = textLength * textSpacingX;
 			if (stringLengthPixels <= OLED_MAIN_WIDTH_PIXELS) {
 				deluge::hid::display::OLED::drawStringCentred(nameToDraw, yPos,
@@ -2050,8 +2051,26 @@ oledDrawString:
 				deluge::hid::display::OLED::drawString(nameToDraw, 0, yPos,
 				                                       deluge::hid::display::OLED::oledMainImage[0],
 				                                       OLED_MAIN_WIDTH_PIXELS, textSpacingX, textSpacingY);
-				deluge::hid::display::OLED::setupSideScroller(0, name, 0, OLED_MAIN_WIDTH_PIXELS, yPos,
+				deluge::hid::display::OLED::setupSideScroller(0, nameToDraw, 0, OLED_MAIN_WIDTH_PIXELS, yPos,
 				                                              yPos + textSpacingY, textSpacingX, textSpacingY, false);
+			}
+
+			// Show clip section number (or "Unique" for arrangement-only white clips) on line 3
+			bool const showUniqueInArranger =
+			    (!clip && getCurrentUI() == &arrangerView && currentUIMode == UI_MODE_HOLDING_ARRANGEMENT_ROW);
+			if (clip || showUniqueInArranger) {
+				DEF_STACK_STRING_BUF(info, 16);
+				if (!clip || clip->isArrangementOnlyClip()) {
+					info.append("Unique");
+				}
+				else {
+					info.append("Section ");
+					info.appendInt(clip->section + 1);
+				}
+				int32_t sectionYPos = yPos + 14;
+				deluge::hid::display::OLED::drawStringCentred(info.c_str(), sectionYPos,
+				                                              deluge::hid::display::OLED::oledMainImage[0],
+				                                              OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
 			}
 		}
 		else {

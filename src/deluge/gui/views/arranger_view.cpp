@@ -98,6 +98,21 @@ ArrangerView::ArrangerView() {
 }
 
 void ArrangerView::renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]) {
+	if (currentUIMode == UI_MODE_HOLDING_ARRANGEMENT_ROW) {
+		Output* output = outputsOnScreen[yPressedEffective];
+		if (output) {
+			Clip* clip = lastInteractedClipInstance ? lastInteractedClipInstance->clip : nullptr;
+			view.displayOutputName(output, true, clip);
+			return;
+		}
+	}
+	else if (currentUIMode == UI_MODE_HOLDING_ARRANGEMENT_ROW_AUDITION) {
+		Output* output = outputsOnScreen[yPressedEffective];
+		if (output) {
+			view.displayOutputName(output);
+			return;
+		}
+	}
 	sessionView.renderOLED(image);
 }
 
@@ -1411,6 +1426,11 @@ getItFromSection:
 
 				rememberInteractionWithClipInstance(y, clipInstance);
 
+				view.displayOutputName(output, true, clipInstance->clip);
+				if (display->haveOLED()) {
+					deluge::hid::display::OLED::sendMainImage();
+				}
+
 				// this needs to be called after the current clip is set and after
 				// the interaction with clip instance is remembered in order to ensure that
 				// if midi follow feedback is enabled, it sends feedback for the right clip instance
@@ -1657,6 +1677,7 @@ void ArrangerView::exitSubModeWithoutAction(UI* ui) {
 		// needs to be set before setActiveModControllableTimelineCounter so that midi follow mode can get
 		// the right model stack with param (otherwise midi follow mode will think you're still in a clip)
 		setNoSubMode();
+		setLedStates();
 		view.setActiveModControllableTimelineCounter(currentSong);
 		uint32_t whichRowsNeedReRendering;
 		if (outputsOnScreen[yPressedEffective] == pressedClipInstanceOutput) {
@@ -1664,6 +1685,12 @@ void ArrangerView::exitSubModeWithoutAction(UI* ui) {
 		}
 		else {
 			whichRowsNeedReRendering = 0xFFFFFFFF;
+		}
+		if (display->haveOLED()) {
+			renderUIsForOled();
+		}
+		else {
+			sessionView.redrawNumericDisplay();
 		}
 		uiNeedsRendering(ui, whichRowsNeedReRendering, 0);
 		uiTimerManager.unsetTimer(TimerName::UI_SPECIFIC);
@@ -2392,6 +2419,11 @@ void ArrangerView::selectEncoderAction(int8_t offset) {
 
 		rememberInteractionWithClipInstance(yPressedEffective, clipInstance);
 
+		view.displayOutputName(output, true, newClip);
+		if (display->haveOLED()) {
+			deluge::hid::display::OLED::sendMainImage();
+		}
+
 		uiNeedsRendering(this, 1 << yPressedEffective, 0);
 	}
 
@@ -2974,6 +3006,10 @@ void ArrangerView::graphicsRoutine() {
 	bool vuChanged = false;
 	if (view.potentiallyRenderVUMeter(PadLEDs::image, &vuChanged) && vuChanged) {
 		PadLEDs::sendOutSidebarColours();
+	}
+
+	if (display->haveOLED()) {
+		sessionView.displayPotentialTempoChange(this);
 	}
 
 	if (PadLEDs::flashCursor != FLASH_CURSOR_OFF) {
