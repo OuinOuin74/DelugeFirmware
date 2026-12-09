@@ -869,6 +869,14 @@ void MidiEngine::checkIncomingUsbMidi() {
 							if (statusType == 2 || statusType == 3) { // 2 or 3 byte system common messages
 								statusType = 0x0F;
 							}
+							// System Real-Time (0xF8 to 0xFF) should come with CIN 0xF, but some hosts send it with
+							// CIN 0x5 (e.g. Windows 11 USB MIDI 2 class driver). Handle it as real-time so clock/start/
+							// stop are not lost and do not abort an in-progress SysEx.
+							else if (statusType == 0x05 && readPos[1] >= 0xF8) {
+								statusType = 0x0F;
+								data1 = 0;
+								data2 = 0;
+							}
 							else { // Invalid, or sysex, or something
 								checkIncomingUsbSysex(readPos, ip, d, cable);
 								continue;
