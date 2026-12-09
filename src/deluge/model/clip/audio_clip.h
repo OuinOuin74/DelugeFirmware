@@ -120,4 +120,9 @@ protected:
 private:
 	void detachAudioClipFromOutput(Song* song, bool shouldRetainLinksToOutput, bool shouldTakeParamManagerWith = false);
 	LoopType getLoopingType(ModelStackWithTimelineCounter const* modelStack);
+
+	// Cache for requiredSpeedAdjustment to avoid repeating a 64-bit double division on every audio buffer
+	uint32_t cachedSampleLengthInSamples_ = 0;
+	uint32_t cachedClipLengthInSamples_ = 0;
+	uint64_t cachedRequiredSpeedAdjustment_ = 0;
 };

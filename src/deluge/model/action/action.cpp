@@ -41,6 +41,7 @@
 
 Action::Action(ActionType newActionType) {
 	firstConsequence = NULL;
+	firstParamConsequence = NULL;
 	nextAction = NULL;
 	type = newActionType;
 	openForAdditions = true;
@@ -74,6 +75,7 @@ void Action::deleteAllConsequences(int32_t whichQueueActionIn, Song* song, bool 
 	}
 	if (!destructing) {
 		firstConsequence = NULL;
+		firstParamConsequence = NULL;
 	}
 }
 
@@ -93,6 +95,7 @@ Error Action::revert(TimeType time, ModelStack* modelStack) {
 	// next time
 	if (type == ActionType::ARRANGEMENT_RECORD) {
 		firstConsequence = NULL;
+		firstParamConsequence = NULL;
 		currentSong->clearArrangementBeyondPos(posToClearArrangementFrom, this);
 		time = BEFORE;
 	}
@@ -145,14 +148,12 @@ Error Action::revert(TimeType time, ModelStack* modelStack) {
 }
 
 bool Action::containsConsequenceParamChange(ParamCollection* paramCollection, int32_t paramId) {
-	// See if this param has already had its state snapshotted. If so, get out
-	for (Consequence* thisCons = firstConsequence; thisCons; thisCons = thisCons->next) {
-		if (thisCons->type == Consequence::PARAM_CHANGE) {
-			ConsequenceParamChange* thisConsParamChange = (ConsequenceParamChange*)thisCons;
-			if (thisConsParamChange->modelStack.paramCollection == paramCollection
-			    && thisConsParamChange->modelStack.paramId == paramId) {
-				return true;
-			}
+	// Walk only parameter-change consequences instead of scanning all note/clip consequences
+	for (ConsequenceParamChange* thisConsParamChange = firstParamConsequence; thisConsParamChange;
+	     thisConsParamChange = thisConsParamChange->nextParam) {
+		if (thisConsParamChange->modelStack.paramCollection == paramCollection
+		    && thisConsParamChange->modelStack.paramId == paramId) {
+			return true;
 		}
 	}
 	return false;
@@ -182,6 +183,8 @@ void Action::recordParamChangeDefinitely(ModelStackWithAutoParam const* modelSta
 	if (consMemory) {
 		ConsequenceParamChange* newCons = new (consMemory) ConsequenceParamChange(modelStack, stealData);
 		addConsequence(newCons);
+		newCons->nextParam = firstParamConsequence;
+		firstParamConsequence = newCons;
 	}
 }
 

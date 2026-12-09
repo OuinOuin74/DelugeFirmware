@@ -733,49 +733,24 @@ void InstrumentClip::processCurrentPos(ModelStackWithTimelineCounter* modelStack
 
 		noteRowsNumTicksBehindClip = 0;
 
-		// Count up how many of each probability there are
-		uint8_t probabilityCount[kNumProbabilityValues];
-		memset(probabilityCount, 0, sizeof(probabilityCount));
+		if (pendingNoteOnList.count > 0) {
+			// Lazily zero probabilityCount only when a non-100% probability note is encountered
+			uint8_t probabilityCount[kNumProbabilityValues];
+			bool probabilityCountZeroed = false;
 
-		// Check whether special case where all probability adds up to 100%
-		int32_t probabilitySum = 0;
+			// Check whether special case where all probability adds up to 100%
+			int32_t probabilitySum = 0;
 
-		bool doingSumTo100 = false;
-		int32_t winningI;
-
-		for (int32_t i = 0; i < pendingNoteOnList.count; i++) {
-
-			// If we found a 100%, we know we're not doing sum-to-100
-			if (pendingNoteOnList.pendingNoteOns[i].probability >= kNumProbabilityValues
-			    && pendingNoteOnList.pendingNoteOns[i].probability <= kNumProbabilityValues + kNumIterationValues) {
-				goto skipDoingSumTo100;
-			}
-
-			// If any follow-previous-probability, skip this statistics-grabbing
-			// Or if any Fill note, skip this statistics-grabbing
-			if (pendingNoteOnList.pendingNoteOns[i].probability & 128
-			    || pendingNoteOnList.pendingNoteOns[i].probability == kFillProbabilityValue) {
-				continue;
-			}
-
-			// Add to probability total sum - only if we hadn't already found a pending note-on with this probability
-			// value
-			// if (probabilityCount[pendingNoteOnList.pendingNoteOns[i].probability - 1] == 0)
-			probabilitySum += pendingNoteOnList.pendingNoteOns[i].probability;
-
-			probabilityCount[pendingNoteOnList.pendingNoteOns[i].probability - 1]++;
-		}
-
-		doingSumTo100 = (probabilitySum == kNumProbabilityValues);
-
-		if (doingSumTo100) {
-			int32_t probabilityValueForSummers = ((uint32_t)getRandom255() * kNumProbabilityValues) >> 8;
-
-			int32_t probabilitySumSecondPass = 0;
-
-			bool foundWinner = false;
+			bool doingSumTo100 = false;
+			int32_t winningI = 0;
 
 			for (int32_t i = 0; i < pendingNoteOnList.count; i++) {
+
+				// If we found a 100%, we know we're not doing sum-to-100
+				if (pendingNoteOnList.pendingNoteOns[i].probability >= kNumProbabilityValues
+				    && pendingNoteOnList.pendingNoteOns[i].probability <= kNumProbabilityValues + kNumIterationValues) {
+					goto skipDoingSumTo100;
+				}
 
 				// If any follow-previous-probability, skip this statistics-grabbing
 				// Or if any Fill note, skip this statistics-grabbing
@@ -784,122 +759,156 @@ void InstrumentClip::processCurrentPos(ModelStackWithTimelineCounter* modelStack
 					continue;
 				}
 
-				int32_t probability = pendingNoteOnList.pendingNoteOns[i].probability;
-
-				probabilitySumSecondPass += probability;
-
-				lastProbabiltyPos[probability] = lastProcessedPos;
-
-				if (!foundWinner && probabilitySumSecondPass > probabilityValueForSummers) {
-					winningI = i;
-					lastProbabilities[probability] = true;
-
-					foundWinner = true;
+				if (!probabilityCountZeroed) {
+					memset(probabilityCount, 0, sizeof(probabilityCount));
+					probabilityCountZeroed = true;
 				}
 
-				else {
-					// Mark down this "loser"
-					lastProbabilities[probability] = false;
+				// Add to probability total sum
+				probabilitySum += pendingNoteOnList.pendingNoteOns[i].probability;
+
+				probabilityCount[pendingNoteOnList.pendingNoteOns[i].probability - 1]++;
+			}
+
+			doingSumTo100 = (probabilitySum == kNumProbabilityValues);
+
+			if (doingSumTo100) {
+				int32_t probabilityValueForSummers = ((uint32_t)getRandom255() * kNumProbabilityValues) >> 8;
+
+				int32_t probabilitySumSecondPass = 0;
+
+				bool foundWinner = false;
+
+				for (int32_t i = 0; i < pendingNoteOnList.count; i++) {
+
+					// If any follow-previous-probability, skip this statistics-grabbing
+					// Or if any Fill note, skip this statistics-grabbing
+					if (pendingNoteOnList.pendingNoteOns[i].probability & 128
+					    || pendingNoteOnList.pendingNoteOns[i].probability == kFillProbabilityValue) {
+						continue;
+					}
+
+					int32_t probability = pendingNoteOnList.pendingNoteOns[i].probability;
+
+					probabilitySumSecondPass += probability;
+
+					lastProbabiltyPos[probability] = lastProcessedPos;
+
+					if (!foundWinner && probabilitySumSecondPass > probabilityValueForSummers) {
+						winningI = i;
+						lastProbabilities[probability] = true;
+
+						foundWinner = true;
+					}
+
+					else {
+						// Mark down this "loser"
+						lastProbabilities[probability] = false;
+					}
 				}
 			}
-		}
 
 skipDoingSumTo100:
 
-		// Go through each pending note-on
-		for (int32_t i = 0; i < pendingNoteOnList.count; i++) {
+			// Go through each pending note-on
+			for (int32_t i = 0; i < pendingNoteOnList.count; i++) {
 
-			bool conditionPassed;
+				bool conditionPassed;
 
-			// If it's a 100%, which usually will be the case...
-			if (pendingNoteOnList.pendingNoteOns[i].probability == kNumProbabilityValues) {
-				conditionPassed = true;
-			}
-
-			// else check if it's a FILL note and only play if SYNC_SCALING is pressed
-			else if (pendingNoteOnList.pendingNoteOns[i].probability == kFillProbabilityValue) {
-				conditionPassed = currentSong->isFillModeActive();
-			}
-
-			// else check if it's a NO-FILL note and only play if SYNC_SCALING is *not* pressed
-			else if (pendingNoteOnList.pendingNoteOns[i].probability == kNotFillProbabilityValue) {
-				conditionPassed = !currentSong->isFillModeActive();
-			}
-
-			// Otherwise...
-			else {
-				int32_t probability = pendingNoteOnList.pendingNoteOns[i].probability & 127;
-
-				// If it's an iteration dependence...
-				if (probability > kNumProbabilityValues) {
-
-					int32_t divisor, iterationWithinDivisor;
-					dissectIterationDependence(probability, &divisor, &iterationWithinDivisor);
-
-					ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addNoteRow(
-					    pendingNoteOnList.pendingNoteOns[i].noteRowId, pendingNoteOnList.pendingNoteOns[i].noteRow);
-
-					conditionPassed = (iterationWithinDivisor
-					                   == ((uint32_t)modelStackWithNoteRow->getRepeatCount() % (uint32_t)divisor));
+				// If it's a 100%, which usually will be the case...
+				if (pendingNoteOnList.pendingNoteOns[i].probability == kNumProbabilityValues) {
+					conditionPassed = true;
 				}
 
-				// Or if it's an actual probability kind...
+				// else check if it's a FILL note and only play if SYNC_SCALING is pressed
+				else if (pendingNoteOnList.pendingNoteOns[i].probability == kFillProbabilityValue) {
+					conditionPassed = currentSong->isFillModeActive();
+				}
+
+				// else check if it's a NO-FILL note and only play if SYNC_SCALING is *not* pressed
+				else if (pendingNoteOnList.pendingNoteOns[i].probability == kNotFillProbabilityValue) {
+					conditionPassed = !currentSong->isFillModeActive();
+				}
+
+				// Otherwise...
 				else {
+					int32_t probability = pendingNoteOnList.pendingNoteOns[i].probability & 127;
 
-					// If based on a previous probability...
-					if (pendingNoteOnList.pendingNoteOns[i].probability & 128) {
+					// If it's an iteration dependence...
+					if (probability > kNumProbabilityValues) {
 
-						// Check that that previous probability value is still valid. It normally should be, unless the
-						// user has changed the probability of that "previous" note
-						if (lastProbabiltyPos[probability] == -1
-						    || lastProbabiltyPos[probability] == lastProcessedPos) {
-							goto doNewProbability;
-						}
+						int32_t divisor, iterationWithinDivisor;
+						dissectIterationDependence(probability, &divisor, &iterationWithinDivisor);
 
-						conditionPassed = lastProbabilities[probability];
+						ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addNoteRow(
+						    pendingNoteOnList.pendingNoteOns[i].noteRowId, pendingNoteOnList.pendingNoteOns[i].noteRow);
+
+						conditionPassed = (iterationWithinDivisor
+						                   == ((uint32_t)modelStackWithNoteRow->getRepeatCount() % (uint32_t)divisor));
 					}
 
-					// Or if not based on a previous probability...
+					// Or if it's an actual probability kind...
 					else {
 
-						// If we're summing to 100...
-						if (doingSumTo100) {
-							conditionPassed = (i == winningI);
-						}
+						// If based on a previous probability...
+						if (pendingNoteOnList.pendingNoteOns[i].probability & 128) {
 
-						// Or if not summing to 100...
-						else {
-doNewProbability:
-							// If the outcome of this probability has already been decided (by another note with same
-							// probability)
-							if (probabilityCount[probability - 1] >= 254) {
-								conditionPassed = probabilityCount[probability - 1] == 255;
+							// Check that that previous probability value is still valid. It normally should be, unless
+							// the user has changed the probability of that "previous" note
+							if (lastProbabiltyPos[probability] == -1
+							    || lastProbabiltyPos[probability] == lastProcessedPos) {
+								goto doNewProbability;
 							}
 
-							// Otherwise, decide it now
+							conditionPassed = lastProbabilities[probability];
+						}
+
+						// Or if not based on a previous probability...
+						else {
+
+							// If we're summing to 100...
+							if (doingSumTo100) {
+								conditionPassed = (i == winningI);
+							}
+
+							// Or if not summing to 100...
 							else {
-								int32_t probabilityValue = ((uint32_t)getRandom255() * kNumProbabilityValues) >> 8;
-								conditionPassed = (probabilityValue < probability);
+doNewProbability:
+								if (!probabilityCountZeroed) {
+									memset(probabilityCount, 0, sizeof(probabilityCount));
+									probabilityCountZeroed = true;
+								}
+								// If the outcome of this probability has already been decided (by another note with
+								// same probability)
+								if (probabilityCount[probability - 1] >= 254) {
+									conditionPassed = probabilityCount[probability - 1] == 255;
+								}
 
-								lastProbabilities[kNumProbabilityValues - probability] = !conditionPassed;
-								lastProbabiltyPos[kNumProbabilityValues - probability] = lastProcessedPos;
+								// Otherwise, decide it now
+								else {
+									int32_t probabilityValue = ((uint32_t)getRandom255() * kNumProbabilityValues) >> 8;
+									conditionPassed = (probabilityValue < probability);
 
-								lastProbabilities[probability] = conditionPassed;
-								lastProbabiltyPos[probability] = lastProcessedPos;
+									lastProbabilities[kNumProbabilityValues - probability] = !conditionPassed;
+									lastProbabiltyPos[kNumProbabilityValues - probability] = lastProcessedPos;
 
-								// Store the outcome, for any neighbouring notes
-								probabilityCount[probability - 1] = conditionPassed ? 255 : 254;
+									lastProbabilities[probability] = conditionPassed;
+									lastProbabiltyPos[probability] = lastProcessedPos;
+
+									// Store the outcome, for any neighbouring notes
+									probabilityCount[probability - 1] = conditionPassed ? 255 : 254;
+								}
 							}
 						}
 					}
 				}
-			}
 
-			if (conditionPassed) {
-				sendPendingNoteOn(modelStack, &pendingNoteOnList.pendingNoteOns[i]);
-			}
-			else {
-				pendingNoteOnList.pendingNoteOns[i].noteRow->soundingStatus = STATUS_OFF;
+				if (conditionPassed) {
+					sendPendingNoteOn(modelStack, &pendingNoteOnList.pendingNoteOns[i]);
+				}
+				else {
+					pendingNoteOnList.pendingNoteOns[i].noteRow->soundingStatus = STATUS_OFF;
+				}
 			}
 		}
 	}

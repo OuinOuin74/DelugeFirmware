@@ -39,8 +39,10 @@ inline int32_t Patcher::getSourceValue(PatchSource s) {
 void Patcher::recalculateFinalValueForParamWithNoCables(int32_t p, Sound* sound,
                                                         ParamManagerForTimeline* paramManager) {
 
-	int32_t cableCombination = (p < patchableInfo->firstHybridParam) ? combineCablesLinear(NULL, p, sound, paramManager)
-	                                                                 : combineCablesExp(NULL, p, sound, paramManager);
+	PatchCableSet* patchCableSet = paramManager->getPatchCableSet();
+	int32_t cableCombination = (p < patchableInfo->firstHybridParam)
+	                               ? combineCablesLinear(NULL, p, sound, paramManager, patchCableSet)
+	                               : combineCablesExp(NULL, p, sound, paramManager, patchCableSet);
 
 	int32_t finalValue;
 	int32_t paramNeutralValue = paramNeutralValues[p];
@@ -90,7 +92,7 @@ void Patcher::performPatching(uint32_t sourcesChanged, Sound* sound, ParamManage
 			continue; // And don't increment i.
 		}
 
-		int32_t cablesCombination = combineCablesLinearForRangeParam(destination, paramManager);
+		int32_t cablesCombination = combineCablesLinearForRangeParam(destination, patchCableSet);
 
 		rangeFinalValues[i] = getFinalParameterValueLinear(536870912, cablesCombination);
 		i++;
@@ -113,7 +115,7 @@ void Patcher::performPatching(uint32_t sourcesChanged, Sound* sound, ParamManage
 			}
 
 			int32_t p = destination->destinationParamDescriptor.getJustTheParam();
-			cableCombinations[numParamsPatched] = combineCablesLinear(destination, p, sound, paramManager);
+			cableCombinations[numParamsPatched] = combineCablesLinear(destination, p, sound, paramManager, patchCableSet);
 			params[numParamsPatched] = p;
 			numParamsPatched++;
 		}
@@ -124,7 +126,7 @@ void Patcher::performPatching(uint32_t sourcesChanged, Sound* sound, ParamManage
 			}
 
 			int32_t p = destination->destinationParamDescriptor.getJustTheParam();
-			cableCombinations[numParamsPatched] = combineCablesExp(destination, p, sound, paramManager);
+			cableCombinations[numParamsPatched] = combineCablesExp(destination, p, sound, paramManager, patchCableSet);
 			params[numParamsPatched] = p;
 			numParamsPatched++;
 		}
@@ -205,11 +207,9 @@ inline void Patcher::cableToExpParam(int32_t sourceValue, int32_t cableStrength,
 	*runningTotalCombination += scaledSource;
 }
 
-inline int32_t Patcher::combineCablesLinearForRangeParam(Destination const* destination, ParamManager* paramManager) {
+inline int32_t Patcher::combineCablesLinearForRangeParam(Destination const* destination, PatchCableSet* patchCableSet) {
 	int32_t runningTotalCombination = 536870912; // 536870912 means "1". runningTotalCombination will not be allowed to
 	                                             // get bigger than 2147483647, which means "4".
-
-	PatchCableSet* patchCableSet = paramManager->getPatchCableSet();
 
 	// For each patch cable affecting the range of this cable (got that?)
 	for (int32_t c = destination->firstCable; c < destination->endCable; c++) {
@@ -239,11 +239,9 @@ inline int32_t Patcher::combineCablesLinearForRangeParam(Destination const* dest
 // makes huge ~40% performance difference to performInitialPatching, I think because in that case it knows there are no
 // cables.
 inline int32_t Patcher::combineCablesLinear(Destination const* destination, uint32_t p, Sound* sound,
-                                            ParamManager* paramManager) {
+                                            ParamManager* paramManager, PatchCableSet* patchCableSet) {
 	int32_t runningTotalCombination = 536870912; // 536870912 means "1". runningTotalCombination will not be allowed to
 	                                             // get bigger than 2147483647, which means "4".
-
-	PatchCableSet* patchCableSet = paramManager->getPatchCableSet();
 
 	// Do the "preset value" (which we treat like a "cable" here)
 	cableToLinearParamWithoutRangeAdjustment(sound->getSmoothedPatchedParamValue(p, paramManager), paramRanges[p],
@@ -271,20 +269,40 @@ inline int32_t Patcher::combineCablesLinear(Destination const* destination, uint
 // Having this inline makes huge ~40% performance difference to performInitialPatching, I think because in that case it
 // knows there are no cables.
 inline int32_t Patcher::combineCablesExp(Destination const* destination, uint32_t p, Sound* sound,
-                                         ParamManager* paramManager) {
+                                         ParamManager* paramManager, PatchCableSet* patchCableSet) {
 
 	int32_t runningTotalCombination = 0;
 
-	PatchCableSet* patchCableSet = paramManager->getPatchCableSet();
-
 	if (destination) {
-		// For each patch cable affecting this parameter
-		for (int32_t c = destination->firstCable; c < destination->endCable; c++) {
-			PatchCable* patchCable = &patchCableSet->patchCables[c];
-			int32_t sourceValue = getSourceValue(patchCable->from);
+		// Hoist parameter-type dispatch out of the cable loop to avoid calling out-of-line getModifiedPatchCableAmount
+		bool const isPitchOrDelayRate =
+		    (p == params::LOCAL_PITCH_ADJUST || p == params::LOCAL_OSC_A_PITCH_ADJUST
+		     || p == params::LOCAL_OSC_B_PITCH_ADJUST || p == params::LOCAL_MODULATOR_0_PITCH_ADJUST
+		     || p == params::LOCAL_MODULATOR_1_PITCH_ADJUST || p == params::GLOBAL_DELAY_RATE);
 
-			int32_t cableStrength = patchCableSet->getModifiedPatchCableAmount(c, p);
-			cableToExpParam(sourceValue, cableStrength, &runningTotalCombination, patchCable);
+		if (__builtin_expect(!isPitchOrDelayRate, 1)) {
+			for (int32_t c = destination->firstCable; c < destination->endCable; c++) {
+				PatchCable* patchCable = &patchCableSet->patchCables[c];
+				int32_t sourceValue = getSourceValue(patchCable->from);
+				int32_t cableStrength = patchCable->param.getCurrentValue();
+				cableToExpParam(sourceValue, cableStrength, &runningTotalCombination, patchCable);
+			}
+		}
+		else {
+			for (int32_t c = destination->firstCable; c < destination->endCable; c++) {
+				PatchCable* patchCable = &patchCableSet->patchCables[c];
+				int32_t sourceValue = getSourceValue(patchCable->from);
+				int32_t amount = patchCable->param.getCurrentValue();
+				int32_t cableStrength = (amount >> 15) * (amount >> 16);
+				if (amount < 0) {
+					cableStrength = -cableStrength;
+				}
+				if (p == params::LOCAL_PITCH_ADJUST) {
+					int32_t scale = (patchCable->from == PatchSource::VELOCITY) ? 1431655765 : 1518500250;
+					cableStrength = multiply_32x32_rshift32_rounded(cableStrength, scale) << 1;
+				}
+				cableToExpParam(sourceValue, cableStrength, &runningTotalCombination, patchCable);
+			}
 		}
 
 		// Hack for wave index params - make the patching (but not the preset value) stretch twice as far, to allow the
@@ -317,6 +335,8 @@ void Patcher::performInitialPatching(Sound* sound, ParamManager* paramManager) {
 	// In this function, we are sneaky and write the "cable combination" working value in to paramFinalValues, before
 	// going back over that array with the final step. This saves memory. Didn't seem to have a real effect on speed.
 
+	PatchCableSet* patchCableSet = paramManager->getPatchCableSet();
+
 	{
 		// The contents of this bit could be optimized further by doing even more passes, splitting up e.g.
 		// combineCablesLinear into iterations, which sometimes could be done on all params at once. Or, could just
@@ -327,22 +347,22 @@ void Patcher::performInitialPatching(Sound* sound, ParamManager* paramManager) {
 		// the few which do, we overwrite those values
 		int32_t firstHybridParam = patchableInfo->firstHybridParam;
 		for (; p < firstHybridParam; p++) {
-			paramFinalValues[p] = combineCablesLinear(NULL, p, sound, paramManager);
+			paramFinalValues[p] = combineCablesLinear(NULL, p, sound, paramManager, patchCableSet);
 		}
 
 		// And now we do the same for params whose cables get added
 		int32_t endParams = patchableInfo->endParams;
 		for (; p < endParams; p++) {
-			paramFinalValues[p] = combineCablesExp(NULL, p, sound, paramManager);
+			paramFinalValues[p] = combineCablesExp(NULL, p, sound, paramManager, patchCableSet);
 		}
 
-		Destination* destination = paramManager->getPatchCableSet()->destinations[patchableInfo->globality];
+		Destination* destination = patchCableSet->destinations[patchableInfo->globality];
 		if (destination) {
 
 			// First, "range" Destinations
 			int32_t i = 0;
 			for (; destination->destinationParamDescriptor.data < (uint32_t)0xFFFFFF00; destination++) {
-				int32_t cablesCombination = combineCablesLinearForRangeParam(destination, paramManager);
+				int32_t cablesCombination = combineCablesLinearForRangeParam(destination, patchCableSet);
 
 				rangeFinalValues[i] = getFinalParameterValueLinear(536870912, cablesCombination);
 				i++;
@@ -352,11 +372,11 @@ void Patcher::performInitialPatching(Sound* sound, ParamManager* paramManager) {
 			uint32_t firstHybridParamAsDescriptor = firstHybridParam | 0xFFFFFF00;
 			for (; destination->destinationParamDescriptor.data < firstHybridParamAsDescriptor; destination++) {
 				int32_t p = destination->destinationParamDescriptor.getJustTheParam();
-				paramFinalValues[p] = combineCablesLinear(destination, p, sound, paramManager);
+				paramFinalValues[p] = combineCablesLinear(destination, p, sound, paramManager, patchCableSet);
 			}
 			for (; destination->sources; destination++) {
 				int32_t p = destination->destinationParamDescriptor.getJustTheParam();
-				paramFinalValues[p] = combineCablesExp(destination, p, sound, paramManager);
+				paramFinalValues[p] = combineCablesExp(destination, p, sound, paramManager, patchCableSet);
 			}
 		}
 	}

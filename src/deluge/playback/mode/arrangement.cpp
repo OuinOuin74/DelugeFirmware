@@ -129,7 +129,16 @@ void Arrangement::doTickForward(int32_t posIncrement) {
 
 	int32_t nearestArpTickTime = 2147483647;
 
-	for (uint8_t iPass = 0; iPass < 2; iPass++) {
+	// Skip the early-playback pass (iPass 0) when no Output requires early playback
+	bool anyEarlyPlayback = false;
+	for (Output* o = currentSong->firstOutput; o; o = o->next) {
+		if (o->needsEarlyPlayback()) {
+			anyEarlyPlayback = true;
+			break;
+		}
+	}
+
+	for (uint8_t iPass = anyEarlyPlayback ? 0 : 1; iPass < 2; iPass++) {
 		// Go through all Outputs
 		for (Output* output = currentSong->firstOutput; output; output = output->next) {
 

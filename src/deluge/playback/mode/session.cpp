@@ -2304,7 +2304,16 @@ void Session::doTickForward(int32_t posIncrement) {
 	// switching from arrangement to session For each Clip in session and arranger
 	ClipArray* clipArray;
 
-	for (uint8_t iPass = 0; iPass < 4; iPass++) {
+	// Skip the early-playback passes (iPass 0..1) when no Output requires early playback
+	bool anyEarlyPlayback = false;
+	for (Output* o = currentSong->firstOutput; o; o = o->next) {
+		if (o->needsEarlyPlayback()) {
+			anyEarlyPlayback = true;
+			break;
+		}
+	}
+
+	for (uint8_t iPass = anyEarlyPlayback ? 0 : 2; iPass < 4; iPass++) {
 
 		if (iPass % 2 == 0) {
 			clipArray = &currentSong->sessionClips;

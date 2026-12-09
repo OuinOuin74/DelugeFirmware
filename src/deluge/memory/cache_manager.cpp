@@ -52,6 +52,10 @@ uint32_t CacheManager::ReclaimMemory(MemoryRegion& region, int32_t totalSizeNeed
 
 		stealable = static_cast<Stealable*>(reclamation_queue_[q].getFirst());
 		while (stealable != nullptr) {
+			// Prefetch next Stealable node to hide SDRAM linked-list latency
+			if (auto* nextPrefetch = reclamation_queue_[q].getNext(stealable)) {
+				__builtin_prefetch(nextPrefetch);
+			}
 			// If we've already looked at this one as part of a bigger run, move on
 			// this works because the uint cast makes negatives high numbers instead
 			uint32_t lastTraversalQueue = stealable->lastTraversalNo - traversalNumberBeforeQueues;

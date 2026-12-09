@@ -556,8 +556,14 @@ getBrandNewMemory:
 		}
 #endif
 
-		uint32_t newMemoryAllocationSize = (newNum + numExtraSpacesToAllocate) * elementSize;
+		// Use geometric 1.5x growth to amortize reallocations, with exact-size fallback under memory pressure
+		uint32_t geometricExtra = std::max<uint32_t>(numExtraSpacesToAllocate, (uint32_t)newNum >> 1);
+		uint32_t newMemoryAllocationSize = (newNum + geometricExtra) * elementSize;
 		newMemory = GeneralMemoryAllocator::get().allocMaxSpeed(newMemoryAllocationSize);
+		if (!newMemory && geometricExtra > (uint32_t)numExtraSpacesToAllocate) {
+			newMemoryAllocationSize = (newNum + numExtraSpacesToAllocate) * elementSize;
+			newMemory = GeneralMemoryAllocator::get().allocMaxSpeed(newMemoryAllocationSize);
+		}
 		if (!newMemory) {
 			newMemoryAllocationSize = newNum * elementSize;
 			newMemory = GeneralMemoryAllocator::get().allocMaxSpeed(newMemoryAllocationSize);
@@ -1095,8 +1101,9 @@ getBrandNewMemory:
 
 			// D_PRINTLN("getting new memory");
 
-			// Otherwise, manually get some brand new memory and do a more complex copying process
-			uint32_t desiredSize = (newNum + numExtraSpacesToAllocate) * elementSize;
+			// Otherwise, manually get some brand new memory with 1.5x geometric growth (exact-size OOM fallback below)
+			uint32_t geometricExtra = std::max<uint32_t>(numExtraSpacesToAllocate, (uint32_t)newNum >> 1);
+			uint32_t desiredSize = (newNum + geometricExtra) * elementSize;
 
 getBrandNewMemoryAgain:
 			uint32_t allocatedSize = desiredSize;

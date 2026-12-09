@@ -31,7 +31,10 @@ public:
 		/// reclaimed the same few just get put on and off the list repeatedly
 		reclamation_queue_[q].addToEnd(stealable);
 		longest_runs_[q] = 0xFFFFFFFF; // TODO: actually investigate neighbouring memory "run".
+		has_stealable_items_ = true;
 	}
+
+	[[nodiscard]] bool hasStealableItems() const { return has_stealable_items_; }
 
 	uint32_t ReclaimMemory(MemoryRegion& region, int32_t totalSizeNeeded, void* thingNotToStealFrom,
 	                       int32_t* __restrict__ foundSpaceSize);
@@ -43,4 +46,5 @@ private:
 	// second index on stealableClusterQueues[q], for run length. Although even that wouldn't automatically reflect
 	// changes to run lengths as neighbouring memory is allocated.
 	std::array<uint32_t, kNumStealableQueue> longest_runs_;
+	bool has_stealable_items_ = false;
 };

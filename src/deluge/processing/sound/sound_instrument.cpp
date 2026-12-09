@@ -172,19 +172,17 @@ yesTickParamManagerForClip:
 		}
 
 		// Do the ParamManagers of each NoteRow, too
-		for (int32_t i = 0; i < ((InstrumentClip*)activeClip)->noteRows.getNumElements(); i++) {
-			NoteRow* thisNoteRow = ((InstrumentClip*)activeClip)->noteRows.getElement(i);
+		NoteRowVector* noteRows = &((InstrumentClip*)activeClip)->noteRows;
+		int32_t const numNoteRows = noteRows->getNumElements();
+		for (int32_t i = 0; i < numNoteRows; i++) {
+			NoteRow* thisNoteRow = noteRows->getElement(i);
 			// No time to call the proper function and do error checking, sorry.
 			ParamCollectionSummary* expressionParamsSummary = &thisNoteRow->paramManager.summaries[0];
-			bool result = false;
+			uint32_t anyInterp = expressionParamsSummary->whichParamsAreInterpolating[0];
 			if constexpr (kNumExpressionDimensions > 32) {
-				result = expressionParamsSummary->whichParamsAreInterpolating[0]
-				         || expressionParamsSummary->whichParamsAreInterpolating[1];
+				anyInterp |= expressionParamsSummary->whichParamsAreInterpolating[1];
 			}
-			else {
-				result = expressionParamsSummary->whichParamsAreInterpolating[0];
-			}
-			if (result) {
+			if (__builtin_expect(anyInterp != 0, 0)) {
 				modelStackWithThreeMainThings->setNoteRow(thisNoteRow, thisNoteRow->y);
 				modelStackWithThreeMainThings->paramManager = &thisNoteRow->paramManager;
 				thisNoteRow->paramManager.tickSamples(numSamples, modelStackWithThreeMainThings);

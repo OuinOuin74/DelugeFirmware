@@ -534,7 +534,21 @@ bool Kit::renderGlobalEffectableForClip(ModelStackWithTimelineCounter* modelStac
 		int32_t noteRowIndex;
 
 		if (activeClip) {
-			thisNoteRow = ((InstrumentClip*)activeClip)->getNoteRowForDrum(thisDrum, &noteRowIndex);
+			NoteRowVector* activeNoteRows = &((InstrumentClip*)activeClip)->noteRows;
+			uint16_t cachedIdx = thisDrum->cachedNoteRowIndex;
+			if (cachedIdx < (uint32_t)activeNoteRows->getNumElements()) {
+				NoteRow* candidate = activeNoteRows->getElement(cachedIdx);
+				if (candidate->drum == thisDrum) {
+					thisNoteRow = candidate;
+					noteRowIndex = cachedIdx;
+				}
+			}
+			if (!thisNoteRow) {
+				thisNoteRow = ((InstrumentClip*)activeClip)->getNoteRowForDrum(thisDrum, &noteRowIndex);
+				if (thisNoteRow) {
+					thisDrum->cachedNoteRowIndex = (uint16_t)noteRowIndex;
+				}
+			}
 
 			// If a new Clip had just launched on this Kit, but an old Drum was still sounding which isn't present in
 			// the new Clip. In a perfect world, maybe we'd instead have it check and cut the voice / Drum on switch.
@@ -563,80 +577,39 @@ bool Kit::renderGlobalEffectableForClip(ModelStackWithTimelineCounter* modelStac
 	if (playbackHandler.isEitherClockActive() && !playbackHandler.ticksLeftInCountIn && isClipActive) {
 
 		NoteRowVector* noteRows = &((InstrumentClip*)activeClip)->noteRows;
+		int32_t const numNoteRows = noteRows->getNumElements();
 
-		for (int32_t i = 0; i < noteRows->getNumElements(); i++) {
+		for (int32_t i = 0; i < numNoteRows; i++) {
 			NoteRow* thisNoteRow = noteRows->getElement(i);
 
 			// Just don't bother ticking other ones for now - their MPE doesn't need to interpolate.
 			if (thisNoteRow->drum && thisNoteRow->drum->type == DrumType::SOUND) {
-
-				// No time to call the proper function and do error checking, sorry.
-				ParamCollectionSummary* patchedParamsSummary = &thisNoteRow->paramManager.summaries[1];
-
-				bool anyInterpolating = false;
+				// Combine all 4 summary bitmasks with bitwise OR so the common non-interpolating case takes 1 branch
+				ParamCollectionSummary* summaries = thisNoteRow->paramManager.summaries;
+				uint32_t anyInterp = summaries[0].whichParamsAreInterpolating[0]
+				                     | summaries[1].whichParamsAreInterpolating[0]
+				                     | summaries[1].whichParamsAreInterpolating[1]
+				                     | summaries[2].whichParamsAreInterpolating[0]
+				                     | summaries[3].whichParamsAreInterpolating[0];
+				if constexpr (params::UNPATCHED_SOUND_MAX_NUM > 32) {
+					anyInterp |= summaries[0].whichParamsAreInterpolating[1];
+				}
 				if constexpr (deluge::modulation::params::kNumParams > 64) {
-					anyInterpolating = patchedParamsSummary->whichParamsAreInterpolating[0]
-					                   || patchedParamsSummary->whichParamsAreInterpolating[1]
-					                   || patchedParamsSummary->whichParamsAreInterpolating[2];
+					anyInterp |= summaries[1].whichParamsAreInterpolating[2];
 				}
-				else {
-					anyInterpolating = patchedParamsSummary->whichParamsAreInterpolating[0]
-					                   || patchedParamsSummary->whichParamsAreInterpolating[1];
+				if constexpr (kMaxNumPatchCables > 32) {
+					anyInterp |= summaries[2].whichParamsAreInterpolating[1];
 				}
-				if (anyInterpolating) {
-yesTickParamManager:
+				if constexpr (kNumExpressionDimensions > 32) {
+					anyInterp |= summaries[3].whichParamsAreInterpolating[1];
+				}
+
+				if (__builtin_expect(anyInterp != 0, 0)) {
 					ModelStackWithThreeMainThings* modelStackWithThreeMainThings =
 					    modelStack->addNoteRow(i, thisNoteRow)
 					        ->addOtherTwoThings((SoundDrum*)thisNoteRow->drum, &thisNoteRow->paramManager);
 					thisNoteRow->paramManager.tickSamples(numSamples, modelStackWithThreeMainThings);
-					continue;
 				}
-
-				// Try other options too.
-
-				// No time to call the proper function and do error checking, sorry.
-				ParamCollectionSummary* unpatchedParamsSummary = &thisNoteRow->paramManager.summaries[0];
-				if constexpr (params::UNPATCHED_SOUND_MAX_NUM > 32) {
-					if (unpatchedParamsSummary->whichParamsAreInterpolating[0]
-					    || unpatchedParamsSummary->whichParamsAreInterpolating[1]) {
-						goto yesTickParamManager;
-					}
-				}
-				else {
-					if (unpatchedParamsSummary->whichParamsAreInterpolating[0]) {
-						goto yesTickParamManager;
-					}
-				}
-
-				// No time to call the proper function and do error checking, sorry.
-				ParamCollectionSummary* patchCablesSummary = &thisNoteRow->paramManager.summaries[2];
-				if constexpr (kMaxNumPatchCables > 32) {
-					if (patchCablesSummary->whichParamsAreInterpolating[0]
-					    || patchCablesSummary->whichParamsAreInterpolating[1]) {
-						goto yesTickParamManager;
-					}
-				}
-				else {
-					if (patchCablesSummary->whichParamsAreInterpolating[0]) {
-						goto yesTickParamManager;
-					}
-				}
-
-				// No time to call the proper function and do error checking, sorry.
-				ParamCollectionSummary* expressionParamsSummary = &thisNoteRow->paramManager.summaries[3];
-				if constexpr (kNumExpressionDimensions > 32) {
-					if (expressionParamsSummary->whichParamsAreInterpolating[0]
-					    || expressionParamsSummary->whichParamsAreInterpolating[1]) {
-						goto yesTickParamManager;
-					}
-				}
-				else {
-					if (expressionParamsSummary->whichParamsAreInterpolating[0]) {
-						goto yesTickParamManager;
-					}
-				}
-				// Was that right? Until Jan 2022 I didn't have it checking for expression params automation here for
-				// some reason...
 			}
 		}
 	}

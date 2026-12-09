@@ -545,8 +545,18 @@ void AudioClip::render(ModelStackWithTimelineCounter* modelStack, int32_t* outpu
 	// To stop things getting insane, limit to 32x speed
 	// if ((sampleLengthInSamples >> 5) > clipLengthInSamples) return false;
 
-	uint64_t requiredSpeedAdjustment =
-	    (uint64_t)(((double)((uint64_t)sampleLengthInSamples << 24)) / (double)clipLengthInSamples);
+	uint64_t requiredSpeedAdjustment;
+	if (sampleLengthInSamples == cachedSampleLengthInSamples_ && clipLengthInSamples == cachedClipLengthInSamples_
+	    && cachedClipLengthInSamples_ != 0) {
+		requiredSpeedAdjustment = cachedRequiredSpeedAdjustment_;
+	}
+	else {
+		requiredSpeedAdjustment =
+		    (uint64_t)(((double)((uint64_t)sampleLengthInSamples << 24)) / (double)clipLengthInSamples);
+		cachedSampleLengthInSamples_ = sampleLengthInSamples;
+		cachedClipLengthInSamples_ = clipLengthInSamples;
+		cachedRequiredSpeedAdjustment_ = requiredSpeedAdjustment;
+	}
 
 	// If we're squishing time...
 	if (sampleControls.pitchAndSpeedAreIndependent) {

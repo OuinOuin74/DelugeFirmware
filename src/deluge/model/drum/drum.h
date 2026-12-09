@@ -54,6 +54,7 @@ public:
 
 	bool auditioned;
 	uint8_t lastMIDIChannelAuditioned; // Primarily for MPE purposes
+	uint16_t cachedNoteRowIndex = 0;   // O(1) hint for Kit::renderGlobalEffectableForClip, verified before use
 
 	int8_t lastExpressionInputsReceived[2][kNumExpressionDimensions];
 

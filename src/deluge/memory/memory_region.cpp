@@ -363,7 +363,10 @@ justUpdateRecord:
 	// Or if no empty space big enough, try stealing some memory
 	else {
 noEmptySpace:
-		allocatedAddress = cache_manager_.ReclaimMemory(*this, requiredSize, thingNotToStealFrom, &allocatedSize);
+		// Fast skip for regions that never hold stealable caches (INTERNAL / EXTERNAL)
+		allocatedAddress = cache_manager_.hasStealableItems()
+		                       ? cache_manager_.ReclaimMemory(*this, requiredSize, thingNotToStealFrom, &allocatedSize)
+		                       : 0;
 		if (!allocatedAddress) {
 #if ALPHA_OR_BETA_VERSION
 			if (name) {
