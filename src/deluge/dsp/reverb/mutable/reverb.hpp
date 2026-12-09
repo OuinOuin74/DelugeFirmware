@@ -16,101 +16,18 @@ class Mutable : public Base {
 	constexpr static size_t kBufferSize = 32768;
 
 public:
-	Mutable() = default;
+	Mutable() {
+		// Construct the Griesinger / Dattorro reverb topology once at initialization
+		FxEngine::ConstructTopology(engine_, {
+		                                         &ap1_, &ap2_, &ap3_, &ap4_, //<
+		                                         &dap1a_, &dap1b_, &del1_,   //<
+		                                         &dap2a_, &dap2b_, &del2_,   //<
+		                                     });
+	}
 
 	~Mutable() override = default;
 
-	void process(std::span<int32_t> in, std::span<StereoSample> output) override {
-		// This is the Griesinger topology described in the Dattorro paper
-		// (4 AP diffusers on the input, then a loop of 2x 2AP+1Delay).
-		// Modulation is applied in the loop of the first diffuser AP for additional
-		// smearing; and to the two long delays for a slow shimmer/chorus effect.
-		typename FxEngine::AllPass ap1(150);
-		typename FxEngine::AllPass ap2(214);
-		typename FxEngine::AllPass ap3(319);
-		typename FxEngine::AllPass ap4(527);
-
-		typename FxEngine::AllPass dap1a(2182);
-		typename FxEngine::AllPass dap1b(2690);
-		typename FxEngine::AllPass del1(4501);
-
-		typename FxEngine::AllPass dap2a(2525);
-		typename FxEngine::AllPass dap2b(2197);
-		typename FxEngine::AllPass del2(6312);
-
-		typename FxEngine::Context c;
-		FxEngine::ConstructTopology(engine_, //<
-		                            {
-		                                &ap1, &ap2, &ap3, &ap4, //<
-		                                &dap1a, &dap1b, &del1,  //<
-		                                &dap2a, &dap2b, &del2,  //<
-		                            });
-
-		const float kap = diffusion_;
-		const float klp = lp_;
-		const float krt = reverb_time_;
-		const float gain = input_gain_;
-
-		float lp_1 = lp_decay_1_;
-		float lp_2 = lp_decay_2_;
-
-		for (size_t frame = 0; frame < in.size(); frame++) {
-			StereoSample& s = output[frame];
-			float wet = 0;
-			float apout = 0.0f;
-			engine_.Advance();
-
-			// Smear AP1 inside the loop.
-			// c.Interpolate(ap1, 10.0f, LFO_1, 80.0f, 1.0f);
-			// c.Write(ap1, 100, 0.0f);
-
-			const float input_sample = in[frame] / static_cast<float>(std::numeric_limits<int32_t>::max());
-
-			c.Set(input_sample // * gain
-			);
-
-			// Diffuse through 4 allpasses.
-			ap1.Process(c, kap);
-			ap2.Process(c, kap);
-			ap3.Process(c, kap);
-			ap4.Process(c, kap);
-			apout = c.Get();
-
-			// Main reverb loop.
-			c.Set(apout);
-			del2.Interpolate(c, 6261.0f, LFO_2, 50.0f, krt);
-			c.Lp(lp_1, klp);
-			dap1a.Process(c, -kap);
-			dap1b.Process(c, kap);
-			del1.Write(c, 2.0f);
-			wet = c.Get();
-			dsp::OnePole(hp_r_, wet, hp_cutoff_);
-			wet = wet - hp_r_;
-
-			auto output_right =
-			    static_cast<int32_t>(wet * static_cast<float>(std::numeric_limits<uint32_t>::max()) * 0xF);
-
-			c.Set(apout);
-			del1.Interpolate(c, 4460.0f, LFO_1, 40.0f, krt);
-			c.Lp(lp_2, klp);
-			dap2a.Process(c, -kap);
-			dap2b.Process(c, kap);
-			del2.Write(c, 2.0f);
-			wet = c.Get();
-			dsp::OnePole(hp_l_, wet, hp_cutoff_);
-			wet = wet - hp_l_;
-
-			auto output_left =
-			    static_cast<int32_t>(wet * static_cast<float>(std::numeric_limits<uint32_t>::max()) * 0xF);
-
-			// Mix
-			s.l += multiply_32x32_rshift32_rounded(output_left, getPanLeft());
-			s.r += multiply_32x32_rshift32_rounded(output_right, getPanRight());
-		}
-
-		lp_decay_1_ = lp_1;
-		lp_decay_2_ = lp_2;
-	}
+	void process(std::span<int32_t> in, std::span<StereoSample> output) override;
 
 	inline void Clear() { engine_.Clear(); }
 
@@ -148,6 +65,20 @@ private:
 
 	std::array<float, kBufferSize> buffer_{};
 	FxEngine engine_{buffer_, {0.5f / sample_rate, 0.3f / sample_rate}};
+
+	// Pre-constructed Griesinger / Dattorro delay line topology
+	FxEngine::AllPass ap1_{150};
+	FxEngine::AllPass ap2_{214};
+	FxEngine::AllPass ap3_{319};
+	FxEngine::AllPass ap4_{527};
+
+	FxEngine::AllPass dap1a_{2182};
+	FxEngine::AllPass dap1b_{2690};
+	FxEngine::AllPass del1_{4501};
+
+	FxEngine::AllPass dap2a_{2525};
+	FxEngine::AllPass dap2b_{2197};
+	FxEngine::AllPass del2_{6312};
 
 	float input_gain_ = 0.2;
 

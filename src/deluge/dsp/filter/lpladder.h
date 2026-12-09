@@ -37,39 +37,41 @@ public:
 
 private:
 	struct LpLadderState {
-		q31_t noiseLastValue;
+		q31_t noiseLastValue = 0;
 		BasicFilterComponent lpfLPF1;
 		BasicFilterComponent lpfLPF2;
 		BasicFilterComponent lpfLPF3;
 		BasicFilterComponent lpfLPF4;
 		void reset() {
+			noiseLastValue = 0;
 			lpfLPF1.reset();
 			lpfLPF2.reset();
 			lpfLPF3.reset();
 			lpfLPF4.reset();
 		}
 	};
-	[[gnu::always_inline]] inline q31_t scaleInput(q31_t input, q31_t feedbacksSum) {
-		q31_t temp;
-		if (morph > 0 || processedResonance > 510000000) {
-			temp = multiply_32x32_rshift32_rounded(
-			           (input - (multiply_32x32_rshift32_rounded(feedbacksSum, processedResonance) << 3)),
-			           divideByTotalMoveabilityAndProcessedResonance)
-			       << 2;
+	template <bool SaturateInput>
+	[[gnu::always_inline]] inline q31_t scaleInput(q31_t input, q31_t feedbacksSum) const {
+		q31_t temp = multiply_32x32_rshift32_rounded(
+		                 (input - (multiply_32x32_rshift32_rounded(feedbacksSum, processedResonance) << 3)),
+		                 divideByTotalMoveabilityAndProcessedResonance)
+		             << 2;
+		if constexpr (SaturateInput) {
 			q31_t extra = 2 * multiply_32x32_rshift32(input, morph);
 			temp = getTanHUnknown(temp + extra, 2);
 		}
-		else {
-			temp = multiply_32x32_rshift32_rounded(
-			           (input - (multiply_32x32_rshift32_rounded(feedbacksSum, processedResonance) << 3)),
-			           divideByTotalMoveabilityAndProcessedResonance)
-			       << 2;
-		}
-
 		return temp;
 	}
-	[[gnu::always_inline]] inline q31_t do24dBLPFOnSample(q31_t input, LpLadderState& state);
-	[[gnu::always_inline]] inline q31_t do12dBLPFOnSample(q31_t input, LpLadderState& state);
+	[[gnu::always_inline]] inline q31_t stepNoisyMoveability(LpLadderState& state) const {
+		q31_t noise = getNoise() >> 2;
+		state.noiseLastValue += (noise - state.noiseLastValue) >> 7;
+		return moveability + multiply_32x32_rshift32(moveability, state.noiseLastValue);
+	}
+	template <bool SaturateInput>
+	[[gnu::always_inline]] inline q31_t do24dBLPFOnSample(q31_t input, LpLadderState& state, q31_t noisy_m);
+	template <bool SaturateInput>
+	[[gnu::always_inline]] inline q31_t do12dBLPFOnSample(q31_t input, LpLadderState& state, q31_t noisy_m);
+	template <bool SaturateInput>
 	[[gnu::always_inline]] inline q31_t doDriveLPFOnSample(q31_t input, LpLadderState& state);
 	// all ladders are in this class to share the basic components
 	// this differentiates between them

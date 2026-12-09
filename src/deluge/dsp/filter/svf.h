@@ -39,7 +39,8 @@ private:
 		q31_t low;
 		q31_t band;
 	};
-	[[gnu::always_inline]] inline q31_t doSVF(q31_t input, SVFState& state);
+	template <bool isBandMode>
+	[[gnu::always_inline]] inline q31_t doSVF(q31_t input, q31_t& low, q31_t& band) const;
 	SVFState l;
 	SVFState r;
 

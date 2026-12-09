@@ -16,6 +16,9 @@
  */
 #include "dsp/filter/lpladder.h"
 #include "processing/engines/audio_engine.h"
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 namespace deluge::dsp::filter {
 const int16_t resonanceThresholdsForOversampling[] = {
@@ -172,202 +175,302 @@ q31_t LpLadderFilter::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMo
 }
 
 [[gnu::hot]] void LpLadderFilter::doFilter(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement) {
+	const bool saturateInput = (morph > 0 || processedResonance > 510000000);
 
 	// Half ladder
 	if (lpfMode == FilterMode::TRANSISTOR_12DB) {
-
+		// Analog frequency drift is heavily lowpassed (~55Hz, >>7 time constant), so update per block
+		q31_t noisy_m = stepNoisyMoveability(l);
 		q31_t* currentSample = startSample;
-		do {
-			*currentSample = do12dBLPFOnSample(*currentSample, l);
-			currentSample += sampleIncrement;
-		} while (currentSample < endSample);
+		if (saturateInput) {
+			do {
+				*currentSample = do12dBLPFOnSample<true>(*currentSample, l, noisy_m);
+				currentSample += sampleIncrement;
+			} while (currentSample < endSample);
+		}
+		else {
+			do {
+				*currentSample = do12dBLPFOnSample<false>(*currentSample, l, noisy_m);
+				currentSample += sampleIncrement;
+			} while (currentSample < endSample);
+		}
 	}
 
 	// Full ladder (regular)
 	else if (lpfMode == FilterMode::TRANSISTOR_24DB) {
-
+		q31_t noisy_m = stepNoisyMoveability(l);
 		q31_t* currentSample = startSample;
-		do {
-			*currentSample = do24dBLPFOnSample(*currentSample, l);
-
-			currentSample += sampleIncrement;
-		} while (currentSample < endSample);
+		if (saturateInput) {
+			do {
+				*currentSample = do24dBLPFOnSample<true>(*currentSample, l, noisy_m);
+				currentSample += sampleIncrement;
+			} while (currentSample < endSample);
+		}
+		else {
+			do {
+				*currentSample = do24dBLPFOnSample<false>(*currentSample, l, noisy_m);
+				currentSample += sampleIncrement;
+			} while (currentSample < endSample);
+		}
 	}
 
 	// Full ladder (drive)
 	else if (lpfMode == FilterMode::TRANSISTOR_24DB_DRIVE) {
-		constexpr int32_t extraSaturationDrive = 1;
 		if (doOversampling) {
 			q31_t* currentSample = startSample;
-			do {
-				// Linear interpolation works surprisingly well here - it doesn't lead to audible aliasing. But its big
-				// problem is that it kills the highest frequencies, which is especially noticeable when resonance is
-				// low. This is because it'll turn all your high sine waves into triangles whose fundamental is lower in
-				// amplitude. Now, if we immediately downsampled that again with no filtering, no problem, because those
-				// new really high harmonics that make it triangular are still there. But after running it through the
-				// ladder filter, those get doubly filtered out, leaving just the reduced-amplitude (fundamental) sine
-				// waves where our old ones were. So instead, we need to do just a little bit more and take one extra,
-				// previous sample into account in our interpolation. This is enough to make the HF loss inaudible
-				// - although we can still see it on the spectrum analysis.
-
-				// Insanely just doubling up our input values to oversample works better than fancy 3-sample
-				// interpolation. And even, making our "interpolated" sample just a 0 and doubling the amplitude of the
-				// actual sample works very nearly as well as this, but gives a little bit more aliasing on high notes
-				// fed in.
-
-				doDriveLPFOnSample(*currentSample, l);
-
-				// Crude downsampling - just take every second sample, with no anti-aliasing filter. Works fine cos the
-				// ladder LPF filter takes care of lots of those high harmonics!
-				q31_t outputSampleToKeep = doDriveLPFOnSample(*currentSample, l);
-
-				// Only perform the final saturation stage on this one sample, which we want to keep
-				*currentSample = getTanHUnknown(outputSampleToKeep, 4);
-
-				currentSample += sampleIncrement;
-			} while (currentSample < endSample);
+			if (saturateInput) {
+				do {
+					doDriveLPFOnSample<true>(*currentSample, l);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(*currentSample, l);
+					*currentSample = getTanHUnknown(outputSampleToKeep, 4);
+					currentSample += sampleIncrement;
+				} while (currentSample < endSample);
+			}
+			else {
+				do {
+					doDriveLPFOnSample<false>(*currentSample, l);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(*currentSample, l);
+					*currentSample = getTanHUnknown(outputSampleToKeep, 4);
+					currentSample += sampleIncrement;
+				} while (currentSample < endSample);
+			}
 		}
-
 		else {
 			q31_t* currentSample = startSample;
-			do {
-				q31_t outputSampleToKeep = doDriveLPFOnSample(*currentSample, l);
-				*currentSample = getTanHUnknown(outputSampleToKeep, 4);
-
-				currentSample += sampleIncrement;
-			} while (currentSample < endSample);
+			if (saturateInput) {
+				do {
+					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(*currentSample, l);
+					*currentSample = getTanHUnknown(outputSampleToKeep, 4);
+					currentSample += sampleIncrement;
+				} while (currentSample < endSample);
+			}
+			else {
+				do {
+					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(*currentSample, l);
+					*currentSample = getTanHUnknown(outputSampleToKeep, 4);
+					currentSample += sampleIncrement;
+				} while (currentSample < endSample);
+			}
 		}
 	}
 }
 [[gnu::hot]] void LpLadderFilter::doFilterStereo(q31_t* startSample, q31_t* endSample) {
+	const bool saturateInput = (morph > 0 || processedResonance > 510000000);
 
 	// Half ladder
 	if (lpfMode == FilterMode::TRANSISTOR_12DB) {
-
+		q31_t noisy_m_l = stepNoisyMoveability(l);
+		q31_t noisy_m_r = stepNoisyMoveability(r);
 		q31_t* currentSample = startSample;
-		do {
-			*currentSample = do12dBLPFOnSample(*currentSample, l);
-			currentSample += 1;
-			*currentSample = do12dBLPFOnSample(*currentSample, r);
-			currentSample += 1;
-		} while (currentSample < endSample);
+		if (saturateInput) {
+			do {
+				currentSample[0] = do12dBLPFOnSample<true>(currentSample[0], l, noisy_m_l);
+				currentSample[1] = do12dBLPFOnSample<true>(currentSample[1], r, noisy_m_r);
+				currentSample += 2;
+			} while (currentSample < endSample);
+		}
+		else {
+#if defined(__ARM_NEON)
+			// Pure linear stereo 12dB ladder in NEON (both channels simultaneously, zero NEON->ARM stalls)
+			int32x2_t mem1 = {l.lpfLPF1.memory, r.lpfLPF1.memory};
+			int32x2_t mem2 = {l.lpfLPF2.memory, r.lpfLPF2.memory};
+			int32x2_t mem3 = {l.lpfLPF3.memory, r.lpfLPF3.memory};
+			const int32x2_t vM = {noisy_m_l, noisy_m_r};
+			const int32x2_t vFb1 = vdup_n_s32(lpf1Feedback);
+			const int32x2_t vFb2 = vdup_n_s32(lpf2Feedback);
+			const int32x2_t vDiv1p = vdup_n_s32(divideBy1PlusTannedFrequency);
+			const int32x2_t vRes = vdup_n_s32(processedResonance);
+			const int32x2_t vDivTotal = vdup_n_s32(divideByTotalMoveabilityAndProcessedResonance);
+
+			do {
+				int32x2_t vIn = vld1_s32(currentSample);
+				int32x2_t fbSum = vadd_s32(
+				    vadd_s32(vshl_n_s32(vqrdmulh_s32(mem1, vFb1), 1), vshl_n_s32(vqrdmulh_s32(mem2, vFb2), 1)),
+				    vshl_n_s32(vqrdmulh_s32(mem3, vDiv1p), 1));
+				int32x2_t fbScaled = vshl_n_s32(vqrdmulh_s32(fbSum, vRes), 2);
+				int32x2_t x = vshl_n_s32(vqrdmulh_s32(vsub_s32(vIn, fbScaled), vDivTotal), 1);
+
+				int32x2_t a = vqrdmulh_s32(vsub_s32(x, mem1), vM);
+				int32x2_t b = vadd_s32(a, mem1);
+				mem1 = vadd_s32(b, a);
+
+				a = vqrdmulh_s32(vsub_s32(b, mem2), vM);
+				b = vadd_s32(a, mem2);
+				mem2 = vadd_s32(b, a);
+
+				a = vqrdmulh_s32(vsub_s32(b, mem3), vM);
+				int32x2_t b3 = vadd_s32(a, mem3);
+				mem3 = vadd_s32(b3, a);
+				int32x2_t out = vshl_n_s32(vsub_s32(vshl_n_s32(b3, 1), b), 1);
+
+				vst1_s32(currentSample, out);
+				currentSample += 2;
+			} while (currentSample < endSample);
+
+			l.lpfLPF1.memory = vget_lane_s32(mem1, 0);
+			r.lpfLPF1.memory = vget_lane_s32(mem1, 1);
+			l.lpfLPF2.memory = vget_lane_s32(mem2, 0);
+			r.lpfLPF2.memory = vget_lane_s32(mem2, 1);
+			l.lpfLPF3.memory = vget_lane_s32(mem3, 0);
+			r.lpfLPF3.memory = vget_lane_s32(mem3, 1);
+#else
+			do {
+				currentSample[0] = do12dBLPFOnSample<false>(currentSample[0], l, noisy_m_l);
+				currentSample[1] = do12dBLPFOnSample<false>(currentSample[1], r, noisy_m_r);
+				currentSample += 2;
+			} while (currentSample < endSample);
+#endif
+		}
 	}
 
 	// Full ladder (regular)
 	else if (lpfMode == FilterMode::TRANSISTOR_24DB) {
+		q31_t noisy_m_l = stepNoisyMoveability(l);
+		q31_t noisy_m_r = stepNoisyMoveability(r);
 		q31_t* currentSample = startSample;
-		do {
-			*currentSample = do24dBLPFOnSample(*currentSample, l);
+		if (saturateInput) {
+			do {
+				currentSample[0] = do24dBLPFOnSample<true>(currentSample[0], l, noisy_m_l);
+				currentSample[1] = do24dBLPFOnSample<true>(currentSample[1], r, noisy_m_r);
+				currentSample += 2;
+			} while (currentSample < endSample);
+		}
+		else {
+#if defined(__ARM_NEON)
+			// Pure linear stereo 24dB ladder in NEON (both channels simultaneously, zero NEON->ARM stalls)
+			int32x2_t mem1 = {l.lpfLPF1.memory, r.lpfLPF1.memory};
+			int32x2_t mem2 = {l.lpfLPF2.memory, r.lpfLPF2.memory};
+			int32x2_t mem3 = {l.lpfLPF3.memory, r.lpfLPF3.memory};
+			int32x2_t mem4 = {l.lpfLPF4.memory, r.lpfLPF4.memory};
+			const int32x2_t vM = {noisy_m_l, noisy_m_r};
+			const int32x2_t vFb1 = vdup_n_s32(lpf1Feedback);
+			const int32x2_t vFb2 = vdup_n_s32(lpf2Feedback);
+			const int32x2_t vFb3 = vdup_n_s32(lpf3Feedback);
+			const int32x2_t vDiv1p = vdup_n_s32(divideBy1PlusTannedFrequency);
+			const int32x2_t vRes = vdup_n_s32(processedResonance);
+			const int32x2_t vDivTotal = vdup_n_s32(divideByTotalMoveabilityAndProcessedResonance);
 
-			currentSample += 1;
-			*currentSample = do24dBLPFOnSample(*currentSample, r);
+			do {
+				int32x2_t vIn = vld1_s32(currentSample);
+				int32x2_t fbSum = vadd_s32(
+				    vadd_s32(vshr_n_s32(vqrdmulh_s32(mem1, vFb1), 1), vshr_n_s32(vqrdmulh_s32(mem2, vFb2), 1)),
+				    vadd_s32(vshr_n_s32(vqrdmulh_s32(mem3, vFb3), 1), vshr_n_s32(vqrdmulh_s32(mem4, vDiv1p), 1)));
+				fbSum = vshl_n_s32(fbSum, 2);
 
-			currentSample += 1;
-		} while (currentSample < endSample);
+				int32x2_t fbScaled = vshl_n_s32(vqrdmulh_s32(fbSum, vRes), 2);
+				int32x2_t x = vshl_n_s32(vqrdmulh_s32(vsub_s32(vIn, fbScaled), vDivTotal), 1);
+
+				int32x2_t a = vqrdmulh_s32(vsub_s32(x, mem1), vM);
+				int32x2_t b = vadd_s32(a, mem1);
+				mem1 = vadd_s32(b, a);
+
+				a = vqrdmulh_s32(vsub_s32(b, mem2), vM);
+				b = vadd_s32(a, mem2);
+				mem2 = vadd_s32(b, a);
+
+				a = vqrdmulh_s32(vsub_s32(b, mem3), vM);
+				b = vadd_s32(a, mem3);
+				mem3 = vadd_s32(b, a);
+
+				a = vqrdmulh_s32(vsub_s32(b, mem4), vM);
+				b = vadd_s32(a, mem4);
+				mem4 = vadd_s32(b, a);
+
+				vst1_s32(currentSample, vshl_n_s32(b, 1));
+				currentSample += 2;
+			} while (currentSample < endSample);
+
+			l.lpfLPF1.memory = vget_lane_s32(mem1, 0);
+			r.lpfLPF1.memory = vget_lane_s32(mem1, 1);
+			l.lpfLPF2.memory = vget_lane_s32(mem2, 0);
+			r.lpfLPF2.memory = vget_lane_s32(mem2, 1);
+			l.lpfLPF3.memory = vget_lane_s32(mem3, 0);
+			r.lpfLPF3.memory = vget_lane_s32(mem3, 1);
+			l.lpfLPF4.memory = vget_lane_s32(mem4, 0);
+			r.lpfLPF4.memory = vget_lane_s32(mem4, 1);
+#else
+			do {
+				currentSample[0] = do24dBLPFOnSample<false>(currentSample[0], l, noisy_m_l);
+				currentSample[1] = do24dBLPFOnSample<false>(currentSample[1], r, noisy_m_r);
+				currentSample += 2;
+			} while (currentSample < endSample);
+#endif
+		}
 	}
 
 	// Full ladder (drive)
 	else if (lpfMode == FilterMode::TRANSISTOR_24DB_DRIVE) {
 		if (doOversampling) {
 			q31_t* currentSample = startSample;
-			do {
-				// Linear interpolation works surprisingly well here - it doesn't lead to audible aliasing. But its big
-				// problem is that it kills the highest frequencies, which is especially noticeable when resonance is
-				// low. This is because it'll turn all your high sine waves into triangles whose fundamental is lower in
-				// amplitude. Now, if we immediately downsampled that again with no filtering, no problem, because those
-				// new really high harmonics that make it triangular are still there. But after running it through the
-				// ladder filter, those get doubly filtered out, leaving just the reduced-amplitude (fundamental) sine
-				// waves where our old ones were. So instead, we need to do just a little bit more and take one extra,
-				// previous sample into account in our interpolation. This is enough to make the HF loss inaudible
-				// - although we can still see it on the spectrum analysis.
+			if (saturateInput) {
+				do {
+					doDriveLPFOnSample<true>(currentSample[0], l);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[0], l);
+					currentSample[0] = getTanHUnknown(outputSampleToKeep, 4);
 
-				// Insanely just doubling up our input values to oversample works better than fancy 3-sample
-				// interpolation. And even, making our "interpolated" sample just a 0 and doubling the amplitude of the
-				// actual sample works very nearly as well as this, but gives a little bit more aliasing on high notes
-				// fed in.
+					doDriveLPFOnSample<true>(currentSample[1], r);
+					outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[1], r);
+					currentSample[1] = getTanHUnknown(outputSampleToKeep, 4);
+					currentSample += 2;
+				} while (currentSample < endSample);
+			}
+			else {
+				do {
+					doDriveLPFOnSample<false>(currentSample[0], l);
+					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[0], l);
+					currentSample[0] = getTanHUnknown(outputSampleToKeep, 4);
 
-				doDriveLPFOnSample(*currentSample, l);
-
-				// Crude downsampling - just take every second sample, with no anti-aliasing filter. Works fine cos the
-				// ladder LPF filter takes care of lots of those high harmonics!
-				q31_t outputSampleToKeep = doDriveLPFOnSample(*currentSample, l);
-
-				// Only perform the final saturation stage on this one sample, which we want to keep
-				*currentSample = getTanHUnknown(outputSampleToKeep, 4);
-
-				currentSample += 1;
-				doDriveLPFOnSample(*currentSample, r);
-
-				// Crude downsampling - just take every second sample, with no anti-aliasing filter. Works fine cos the
-				// ladder LPF filter takes care of lots of those high harmonics!
-				outputSampleToKeep = doDriveLPFOnSample(*currentSample, r);
-
-				// Only perform the final saturation stage on this one sample, which we want to keep
-				*currentSample = getTanHUnknown(outputSampleToKeep, 4);
-
-				currentSample += 1;
-			} while (currentSample < endSample);
+					doDriveLPFOnSample<false>(currentSample[1], r);
+					outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[1], r);
+					currentSample[1] = getTanHUnknown(outputSampleToKeep, 4);
+					currentSample += 2;
+				} while (currentSample < endSample);
+			}
 		}
-
 		else {
 			q31_t* currentSample = startSample;
-			do {
-				q31_t outputSampleToKeep = doDriveLPFOnSample(*currentSample, l);
-				*currentSample = getTanHUnknown(outputSampleToKeep, 4);
+			if (saturateInput) {
+				do {
+					q31_t outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[0], l);
+					currentSample[0] = getTanHUnknown(outputSampleToKeep, 4);
 
-				currentSample += 1;
-				outputSampleToKeep = doDriveLPFOnSample(*currentSample, r);
-				*currentSample = getTanHUnknown(outputSampleToKeep, 4);
+					outputSampleToKeep = doDriveLPFOnSample<true>(currentSample[1], r);
+					currentSample[1] = getTanHUnknown(outputSampleToKeep, 4);
+					currentSample += 2;
+				} while (currentSample < endSample);
+			}
+			else {
+				do {
+					q31_t outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[0], l);
+					currentSample[0] = getTanHUnknown(outputSampleToKeep, 4);
 
-				currentSample += 1;
-			} while (currentSample < endSample);
+					outputSampleToKeep = doDriveLPFOnSample<false>(currentSample[1], r);
+					currentSample[1] = getTanHUnknown(outputSampleToKeep, 4);
+					currentSample += 2;
+				} while (currentSample < endSample);
+			}
 		}
 	}
 }
-[[gnu::always_inline]] inline q31_t LpLadderFilter::do12dBLPFOnSample(q31_t input, LpLadderState& state) {
-	// For drive filter, apply some heavily lowpassed noise to the filter frequency, to add analog-ness
-	q31_t noise = getNoise() >> 2; // storageManager.devVarA;// 2;
-	q31_t distanceToGo = noise - state.noiseLastValue;
-	state.noiseLastValue += distanceToGo >> 7; // storageManager.devVarB;
-	q31_t noisy_m = moveability + multiply_32x32_rshift32(moveability, state.noiseLastValue);
-
+template <bool SaturateInput>
+[[gnu::always_inline]] inline q31_t LpLadderFilter::do12dBLPFOnSample(q31_t input, LpLadderState& state,
+                                                                      q31_t noisy_m) {
 	q31_t feedbacksSum = state.lpfLPF1.getFeedbackOutput(lpf1Feedback) + state.lpfLPF2.getFeedbackOutput(lpf2Feedback)
 	                     + state.lpfLPF3.getFeedbackOutput(divideBy1PlusTannedFrequency);
-	q31_t x = scaleInput(input, feedbacksSum);
-
-	// Only saturate if resonance is high enough. Surprisingly, saturation makes no audible difference until very near
-	// the point of feedback if (processedResonance > 510000000) { // Re-check this? 	x = getTanHUnknown(x, 1); //
-	// Saturation
-	// }
+	q31_t x = scaleInput<SaturateInput>(input, feedbacksSum);
 
 	return state.lpfLPF3.doAPF(state.lpfLPF2.doFilter(state.lpfLPF1.doFilter(x, noisy_m), noisy_m), noisy_m) << 1;
 }
-[[gnu::always_inline]] inline q31_t LpLadderFilter::do24dBLPFOnSample(q31_t input, LpLadderState& state) {
-
-	// For drive filter, apply some heavily lowpassed noise to the filter frequency, to add analog-ness
-	q31_t noise = getNoise() >> 2; // storageManager.devVarA;// 2;
-	q31_t distanceToGo = noise - state.noiseLastValue;
-	state.noiseLastValue += distanceToGo >> 7; // storageManager.devVarB;
-	q31_t noisy_m = moveability + multiply_32x32_rshift32(moveability, state.noiseLastValue);
-
+template <bool SaturateInput>
+[[gnu::always_inline]] inline q31_t LpLadderFilter::do24dBLPFOnSample(q31_t input, LpLadderState& state,
+                                                                      q31_t noisy_m) {
 	q31_t feedbacksSum = (state.lpfLPF1.getFeedbackOutputWithoutLshift(lpf1Feedback)
 	                      + state.lpfLPF2.getFeedbackOutputWithoutLshift(lpf2Feedback)
 	                      + state.lpfLPF3.getFeedbackOutputWithoutLshift(lpf3Feedback)
 	                      + state.lpfLPF4.getFeedbackOutputWithoutLshift(divideBy1PlusTannedFrequency))
 	                     << 2;
 
-	// Note: in the line above, we "should" halve filterSetConfig->divideBy1plusg to get it into the 1=1073741824 range.
-	// But it doesn't sound as good. Primarily it stops us getting to full resonance. But even if we allow further
-	// resonance increase, the sound just doesn't quite compare. Lucky I discovered this by mistake
-
-	q31_t x = scaleInput(input, feedbacksSum);
-
-	// Only saturate if resonance is high enough. Surprisingly, saturation makes no audible difference until very near
-	// the point of feedback
-
-	// if (processedResonance > 900000000) {
-	// 	x = getTanHUnknown(x, 1);
-	// }
+	q31_t x = scaleInput<SaturateInput>(input, feedbacksSum);
 
 	return state.lpfLPF4.doFilter(
 	           state.lpfLPF3.doFilter(state.lpfLPF2.doFilter(state.lpfLPF1.doFilter(x, noisy_m), noisy_m), noisy_m),
@@ -375,13 +478,10 @@ q31_t LpLadderFilter::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMo
 	       << 1;
 }
 
+template <bool SaturateInput>
 [[gnu::always_inline]] inline q31_t LpLadderFilter::doDriveLPFOnSample(q31_t input, LpLadderState& state) {
-
-	// For drive filter, apply some heavily lowpassed noise to the filter frequency, to add analog-ness
-	q31_t noise = getNoise() >> 2; // storageManager.devVarA;// 2;
-	q31_t distanceToGo = noise - state.noiseLastValue;
-	state.noiseLastValue += distanceToGo >> 7; // storageManager.devVarB;
-	q31_t noisy_m = moveability + multiply_32x32_rshift32(moveability, state.noiseLastValue);
+	// For drive filter, apply heavily lowpassed noise to the filter frequency for analog character
+	q31_t noisy_m = stepNoisyMoveability(state);
 
 	q31_t feedbacksSum = (state.lpfLPF1.getFeedbackOutputWithoutLshift(lpf1Feedback)
 	                      + state.lpfLPF2.getFeedbackOutputWithoutLshift(lpf2Feedback)
@@ -389,22 +489,15 @@ q31_t LpLadderFilter::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMo
 	                      + state.lpfLPF4.getFeedbackOutputWithoutLshift(divideBy1PlusTannedFrequency))
 	                     << 2;
 
-	// Note: in the line above, we "should" halve filterSetConfig->divideBy1plusg to get it into the 1=1073741824 range.
-	// But it doesn't sound as good. Primarily it stops us getting to full resonance. But even if we allow further
-	// resonance increase, the sound just doesn't quite compare. Lucky I discovered this by mistake
-
 	// Saturate feedback
 	feedbacksSum = getTanHUnknown(feedbacksSum, 7);
 
 	// We don't saturate the input anymore, because that's the place where we'd get the most aliasing!
-	q31_t x = scaleInput(input, feedbacksSum);
+	q31_t x = scaleInput<SaturateInput>(input, feedbacksSum);
 
 	q31_t a = state.lpfLPF1.doFilter(x, noisy_m);
-
 	q31_t b = state.lpfLPF2.doFilter(a, noisy_m);
-
 	q31_t c = state.lpfLPF3.doFilter(b, noisy_m);
-
 	q31_t d = state.lpfLPF4.doFilter(c, noisy_m) << 1;
 
 	return d;

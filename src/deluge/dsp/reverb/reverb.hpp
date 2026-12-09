@@ -19,16 +19,17 @@ public:
 	    : base_(&std::get<0>(reverb_)),     //<
 	      room_size_(base_->getRoomSize()), //<
 	      damping_(base_->getDamping()),    //<
-	      width_(base_->getWidth()) {}
+	      width_(base_->getWidth()),        //<
+	      hpf_(base_->getHPF()) {}
 	~Reverb() override = default;
 
 	void setModel(Model m) {
 		switch (m) {
 		case Model::FREEVERB:
-			reverb_.emplace<reverb::Freeverb>();
+			base_ = &reverb_.emplace<reverb::Freeverb>();
 			break;
 		case Model::MUTABLE:
-			reverb_.emplace<reverb::Mutable>();
+			base_ = &reverb_.emplace<reverb::Mutable>();
 			break;
 		}
 		base_->setRoomSize(room_size_);

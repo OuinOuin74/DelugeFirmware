@@ -28,6 +28,7 @@ set_target_properties(deluge_dsp
 
 target_link_libraries(deluge_dsp PRIVATE
     NE10
+    argon
     eyalroz_printf
 )
 target_compile_options(deluge_dsp PRIVATE

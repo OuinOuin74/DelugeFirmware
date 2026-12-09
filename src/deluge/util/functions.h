@@ -184,17 +184,13 @@ LaunchStyle stringToLaunchStyle(char const* string);
 char const* getInstrumentFolder(OutputType outputType);
 void getThingFilename(char const* thingName, int16_t currentSlot, int8_t currentSubSlot, char* buffer);
 
-int32_t getExp(int32_t presetValue, int32_t adjustment);
-
 bool isAudioFilename(char const* filename);
 bool isAiffFilename(char const* filename);
 
 char const* getFileNameFromEndOfPath(char const* filePathChars);
 
-int32_t lookupReleaseRate(int32_t input);
 int32_t getParamFromUserValue(uint8_t p, int8_t userValue);
 int32_t getLookupIndexFromValue(int32_t value, const int32_t* table, int32_t maxIndex);
-int32_t instantTan(int32_t input);
 
 int32_t combineHitStrengths(int32_t strength1, int32_t strength2);
 
@@ -276,7 +272,6 @@ int32_t quickLog(uint32_t input);
 	return (int32_t)table[whichValue] * strength1 + (int32_t)table[whichValue + 1] * strength2;
 }
 
-int32_t interpolateTable(uint32_t input, int32_t numBitsInInput, const uint16_t* table, int32_t numBitsInTableSize = 8);
 uint32_t interpolateTableInverse(int32_t tableValueBig, int32_t numBitsInLookupOutput, const uint16_t* table,
                                  int32_t numBitsInTableSize = 8);
 
@@ -451,6 +446,64 @@ inline RGB drawSquare(const RGB& squareColour, int32_t intensity, const RGB& squ
 		return lshiftAndSaturateUnknown(number, magnitude);
 	}
 	return number >> (-magnitude);
+}
+
+[[gnu::always_inline]] inline int32_t interpolateTable(uint32_t input, int32_t numBitsInInput, const uint16_t* table,
+                                                       int32_t numBitsInTableSize = 8) {
+	int32_t whichValue = input >> (numBitsInInput - numBitsInTableSize);
+	int32_t value1 = table[whichValue];
+	int32_t value2 = table[whichValue + 1];
+
+	int32_t rshiftAmount = numBitsInInput - 15 - numBitsInTableSize;
+	uint32_t rshifted;
+	if (rshiftAmount >= 0) {
+		rshifted = input >> rshiftAmount;
+	}
+	else {
+		rshifted = input << (-rshiftAmount);
+	}
+
+	int32_t strength2 = rshifted & 32767;
+	int32_t strength1 = 32768 - strength2;
+	return value1 * strength1 + value2 * strength2;
+}
+
+[[gnu::always_inline]] inline int32_t getExp(int32_t presetValue, int32_t adjustment) {
+	int32_t magnitudeIncrease = (adjustment >> 26) + 2;
+
+	// Do "fine" adjustment - change less than one doubling
+	int32_t adjustedPresetValue =
+	    multiply_32x32_rshift32(presetValue, interpolateTable(adjustment & 67108863, 26, expTableSmall));
+
+	return increaseMagnitudeAndSaturate(adjustedPresetValue, magnitudeIncrease);
+}
+
+[[gnu::always_inline]] inline int32_t lookupReleaseRate(int32_t input) {
+	int32_t magnitude = 24;
+	int32_t whichValue = input >> magnitude;                           // 25
+	int32_t howMuchFurther = (input << (31 - magnitude)) & 2147483647; // 6
+	whichValue += 32;                                                  // Put it in the range 0 to 64
+	if (whichValue < 0) {
+		return releaseRateTable64[0];
+	}
+	else if (whichValue >= 64) {
+		return releaseRateTable64[64];
+	}
+	int32_t value1 = releaseRateTable64[whichValue];
+	int32_t value2 = releaseRateTable64[whichValue + 1];
+	return (multiply_32x32_rshift32(value2, howMuchFurther)
+	        + multiply_32x32_rshift32(value1, 2147483647 - howMuchFurther))
+	       << 1;
+}
+
+[[gnu::always_inline]] inline int32_t instantTan(int32_t input) {
+	int32_t whichValue = input >> 25;                   // 25
+	int32_t howMuchFurther = (input << 6) & 2147483647; // 6
+	int32_t value1 = tanTable[whichValue];
+	int32_t value2 = tanTable[whichValue + 1];
+	return (multiply_32x32_rshift32(value2, howMuchFurther)
+	        + multiply_32x32_rshift32(value1, 2147483647 - howMuchFurther))
+	       << 1;
 }
 
 int32_t howMuchMoreMagnitude(uint32_t to, uint32_t from);

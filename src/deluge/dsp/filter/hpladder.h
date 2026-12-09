@@ -47,7 +47,12 @@ private:
 			hpfHPF3.reset();
 		}
 	};
-	[[gnu::always_inline]] inline q31_t doHPF(q31_t input, HPLadderState& state);
+	template <int SaturationMode, bool HasMorph>
+	[[gnu::always_inline]] inline q31_t doHPF(q31_t input, HPLadderState& state, q31_t fixedFc, q31_t& lastA);
+	template <int SaturationMode, bool HasMorph>
+	void doFilterLoop(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement, q31_t fixedFc);
+	template <int SaturationMode, bool HasMorph>
+	void doFilterStereoLoop(q31_t* startSample, q31_t* endSample, q31_t fixedFc);
 
 	bool hpfDoingAntialiasingNow;
 	int32_t hpfDivideByTotalMoveabilityLastTime;

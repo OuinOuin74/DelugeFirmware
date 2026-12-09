@@ -28,6 +28,9 @@
 #include "processing/sound/sound.h"
 #include <cmath>
 #include <string.h>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 extern "C" {
 #include "RZA1/uart/sio_char.h"
@@ -240,18 +243,36 @@ int32_t getFinalParameterValueExpWithDumbEnvelopeHack(int32_t paramNeutralValue,
 	return getFinalParameterValueExp(paramNeutralValue, patchedValue);
 }
 
-void addAudio(StereoSample* inputBuffer, StereoSample* outputBuffer, int32_t numSamples) {
-	StereoSample* inputSample = inputBuffer;
-	StereoSample* outputSample = outputBuffer;
+void addAudio(StereoSample* __restrict__ inputBuffer, StereoSample* __restrict__ outputBuffer, int32_t numSamples) {
+	StereoSample* __restrict__ inputSample = inputBuffer;
+	StereoSample* __restrict__ outputSample = outputBuffer;
 
+#if defined(__ARM_NEON)
+	// Accumulate 2 stereo frames (4 int32 lanes) per NEON iteration
+	int32_t remaining = numSamples;
+	while (remaining >= 2) {
+		int32x4_t inVec = vld1q_s32(&inputSample->l);
+		int32x4_t outVec = vld1q_s32(&outputSample->l);
+		vst1q_s32(&outputSample->l, vaddq_s32(outVec, inVec));
+		inputSample += 2;
+		outputSample += 2;
+		remaining -= 2;
+	}
+	if (remaining > 0) {
+		outputSample->l += inputSample->l;
+		outputSample->r += inputSample->r;
+	}
+#else
 	StereoSample* inputBufferEnd = inputBuffer + numSamples;
 
-	do {
+	while (inputSample != inputBufferEnd) {
 		outputSample->l += inputSample->l;
 		outputSample->r += inputSample->r;
 
 		outputSample++;
-	} while (++inputSample != inputBufferEnd);
+		inputSample++;
+	}
+#endif
 }
 
 int32_t cableToLinearParamShortcut(int32_t sourceValue) {
@@ -450,25 +471,6 @@ doInterval:
 	}
 }
 
-int32_t interpolateTable(uint32_t input, int32_t numBitsInInput, const uint16_t* table, int32_t numBitsInTableSize) {
-	int32_t whichValue = input >> (numBitsInInput - numBitsInTableSize);
-	int32_t value1 = table[whichValue];
-	int32_t value2 = table[whichValue + 1];
-
-	int32_t rshiftAmount = numBitsInInput - 15 - numBitsInTableSize;
-	uint32_t rshifted;
-	if (rshiftAmount >= 0) {
-		rshifted = input >> rshiftAmount;
-	}
-	else {
-		rshifted = input << (-rshiftAmount);
-	}
-
-	int32_t strength2 = rshifted & 32767;
-	int32_t strength1 = 32768 - strength2;
-	return value1 * strength1 + value2 * strength2;
-}
-
 uint32_t interpolateTableInverse(int32_t tableValueBig, int32_t numBitsInLookupOutput, const uint16_t* table,
                                  int32_t numBitsInTableSize) {
 	int32_t tableValue = tableValueBig >> 15;
@@ -512,17 +514,6 @@ int32_t getDecay8(uint32_t input, uint8_t numBitsInInput) {
 
 int32_t getDecay4(uint32_t input, uint8_t numBitsInInput) {
 	return interpolateTable(input, numBitsInInput, decayTableSmall4);
-}
-
-int32_t getExp(int32_t presetValue, int32_t adjustment) {
-
-	int32_t magnitudeIncrease = (adjustment >> 26) + 2;
-
-	// Do "fine" adjustment - change less than one doubling
-	int32_t adjustedPresetValue =
-	    multiply_32x32_rshift32(presetValue, interpolateTable(adjustment & 67108863, 26, expTableSmall));
-
-	return increaseMagnitudeAndSaturate(adjustedPresetValue, magnitudeIncrease);
 }
 
 int32_t quickLog(uint32_t input) {
@@ -1297,24 +1288,6 @@ bool isAiffFilename(char const* filename) {
 	return (dotPos != 0 && (!strcasecmp(dotPos, ".AIF") || !strcasecmp(dotPos, ".AIFF")));
 }
 
-int32_t lookupReleaseRate(int32_t input) {
-	int32_t magnitude = 24;
-	int32_t whichValue = input >> magnitude;                           // 25
-	int32_t howMuchFurther = (input << (31 - magnitude)) & 2147483647; // 6
-	whichValue += 32;                                                  // Put it in the range 0 to 64
-	if (whichValue < 0) {
-		return releaseRateTable64[0];
-	}
-	else if (whichValue >= 64) {
-		return releaseRateTable64[64];
-	}
-	int32_t value1 = releaseRateTable64[whichValue];
-	int32_t value2 = releaseRateTable64[whichValue + 1];
-	return (multiply_32x32_rshift32(value2, howMuchFurther)
-	        + multiply_32x32_rshift32(value1, 2147483647 - howMuchFurther))
-	       << 1;
-}
-
 // Gets param *preset* value. Should be labelled better
 int32_t getParamFromUserValue(uint8_t p, int8_t userValue) {
 	int32_t positive;
@@ -1364,16 +1337,6 @@ int32_t getLookupIndexFromValue(int32_t value, const int32_t* table, int32_t max
 		}
 	}
 	return closestIndex;
-}
-
-int32_t instantTan(int32_t input) {
-	int32_t whichValue = input >> 25;                   // 25
-	int32_t howMuchFurther = (input << 6) & 2147483647; // 6
-	int32_t value1 = tanTable[whichValue];
-	int32_t value2 = tanTable[whichValue + 1];
-	return (multiply_32x32_rshift32(value2, howMuchFurther)
-	        + multiply_32x32_rshift32(value1, 2147483647 - howMuchFurther))
-	       << 1;
 }
 
 int32_t combineHitStrengths(int32_t strength1, int32_t strength2) {

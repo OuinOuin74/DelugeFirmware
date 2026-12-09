@@ -325,64 +325,100 @@ void Delay::process(std::span<StereoSample> buffer, const State& delayWorkingSta
 		}
 	}
 
+	// Fuse IR / saturation / HPF / output mix & feedback preparation into a single pass
+	// over working_buffer and buffer to avoid repeated L1 memory traffic.
+	const int32_t feedbackAmount = delayWorkingState.delayFeedbackAmount;
+	const bool doPingPong = pingPong && AudioEngine::renderInStereo;
+	int32_t lpfL = postLPFL;
+	int32_t lpfR = postLPFR;
+
+	StereoSample* __restrict__ workPtr = working_buffer.data();
+	StereoSample* __restrict__ outPtr = buffer.data();
+	const size_t numSamples = working_buffer.size();
+
 	if (analog) {
+		const uint8_t saturation = delayWorkingState.analog_saturation;
+		if (doPingPong) {
+			for (size_t i = 0; i < numSamples; i++) {
+				StereoSample sample;
+				ir_processor.process(workPtr[i], sample);
 
-		for (StereoSample& sample : working_buffer) {
-			ir_processor.process(sample, sample);
-		}
+				// Reduce headroom, since this sounds ok with analog sim
+				sample.l = getTanHUnknown(multiply_32x32_rshift32(sample.l, feedbackAmount), saturation) << 2;
+				sample.r = getTanHUnknown(multiply_32x32_rshift32(sample.r, feedbackAmount), saturation) << 2;
 
-		for (StereoSample& sample : working_buffer) {
-			// impulseResponseProcessor.process(sample, sample);
+				// HPF on delay output (~40Hz after many repetitions)
+				lpfL += (sample.l - lpfL) >> 11;
+				sample.l -= lpfL;
+				lpfR += (sample.r - lpfR) >> 11;
+				sample.r -= lpfR;
 
-			// Reduce headroom, since this sounds ok with analog sim
-			sample.l = getTanHUnknown(multiply_32x32_rshift32(sample.l, delayWorkingState.delayFeedbackAmount),
-			                          delayWorkingState.analog_saturation)
-			           << 2;
-			sample.r = getTanHUnknown(multiply_32x32_rshift32(sample.r, delayWorkingState.delayFeedbackAmount),
-			                          delayWorkingState.analog_saturation)
-			           << 2;
-		}
-	}
-
-	else {
-		for (StereoSample& sample : working_buffer) {
-			// Leave more headroom, because making it clip sounds bad with pure digital
-			sample.l = signed_saturate<32 - 3>(multiply_32x32_rshift32(sample.l, delayWorkingState.delayFeedbackAmount))
-			           << 2;
-			sample.r = signed_saturate<32 - 3>(multiply_32x32_rshift32(sample.r, delayWorkingState.delayFeedbackAmount))
-			           << 2;
-		}
-	}
-
-	// HPF on delay output, to stop it "farting out". Corner frequency is somewhere around 40Hz after many
-	// repetitions
-	for (StereoSample& sample : working_buffer) {
-		int32_t distanceToGoL = sample.l - postLPFL;
-		postLPFL += distanceToGoL >> 11;
-		sample.l -= postLPFL;
-
-		int32_t distanceToGoR = sample.r - postLPFR;
-		postLPFR += distanceToGoR >> 11;
-		sample.r -= postLPFR;
-	}
-
-	// Go through what we grabbed, sending it to the audio output buffer, and also preparing it to be fed back
-	// into the delay
-	for (auto [input, output] : std::views::zip(working_buffer, buffer)) {
-		StereoSample current = input;
-
-		// Feedback calculation, and combination with input
-		if (pingPong && AudioEngine::renderInStereo) {
-			input.l = current.r;
-			input.r = ((output.l + output.r) >> 1) + current.l;
+				StereoSample& output = outPtr[i];
+				workPtr[i].l = sample.r;
+				workPtr[i].r = ((output.l + output.r) >> 1) + sample.l;
+				output += sample;
+			}
 		}
 		else {
-			input += output;
-		}
+			for (size_t i = 0; i < numSamples; i++) {
+				StereoSample sample;
+				ir_processor.process(workPtr[i], sample);
 
-		// Output
-		output += current;
+				sample.l = getTanHUnknown(multiply_32x32_rshift32(sample.l, feedbackAmount), saturation) << 2;
+				sample.r = getTanHUnknown(multiply_32x32_rshift32(sample.r, feedbackAmount), saturation) << 2;
+
+				lpfL += (sample.l - lpfL) >> 11;
+				sample.l -= lpfL;
+				lpfR += (sample.r - lpfR) >> 11;
+				sample.r -= lpfR;
+
+				StereoSample& output = outPtr[i];
+				workPtr[i].l = sample.l + output.l;
+				workPtr[i].r = sample.r + output.r;
+				output += sample;
+			}
+		}
 	}
+	else {
+		if (doPingPong) {
+			for (size_t i = 0; i < numSamples; i++) {
+				// Leave more headroom, because making it clip sounds bad with pure digital
+				StereoSample sample;
+				sample.l = signed_saturate<32 - 3>(multiply_32x32_rshift32(workPtr[i].l, feedbackAmount)) << 2;
+				sample.r = signed_saturate<32 - 3>(multiply_32x32_rshift32(workPtr[i].r, feedbackAmount)) << 2;
+
+				lpfL += (sample.l - lpfL) >> 11;
+				sample.l -= lpfL;
+				lpfR += (sample.r - lpfR) >> 11;
+				sample.r -= lpfR;
+
+				StereoSample& output = outPtr[i];
+				workPtr[i].l = sample.r;
+				workPtr[i].r = ((output.l + output.r) >> 1) + sample.l;
+				output += sample;
+			}
+		}
+		else {
+			for (size_t i = 0; i < numSamples; i++) {
+				StereoSample sample;
+				sample.l = signed_saturate<32 - 3>(multiply_32x32_rshift32(workPtr[i].l, feedbackAmount)) << 2;
+				sample.r = signed_saturate<32 - 3>(multiply_32x32_rshift32(workPtr[i].r, feedbackAmount)) << 2;
+
+				lpfL += (sample.l - lpfL) >> 11;
+				sample.l -= lpfL;
+				lpfR += (sample.r - lpfR) >> 11;
+				sample.r -= lpfR;
+
+				StereoSample& output = outPtr[i];
+				workPtr[i].l = sample.l + output.l;
+				workPtr[i].r = sample.r + output.r;
+				output += sample;
+			}
+		}
+	}
+
+	postLPFL = lpfL;
+	postLPFR = lpfR;
 
 	// And actually feedback being applied back into the actual delay primary buffer...
 	if (primaryBuffer.isActive()) {

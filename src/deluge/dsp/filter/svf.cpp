@@ -19,23 +19,47 @@
 namespace deluge::dsp::filter {
 [[gnu::hot]] void SVFilter::doFilter(q31_t* startSample, q31_t* endSample, int32_t sampleIncrememt) {
 	q31_t* currentSample = startSample;
-	do {
-		q31_t outs = doSVF(*currentSample, l);
-		*currentSample = outs;
-
-		currentSample += sampleIncrememt;
-	} while (currentSample < endSample);
+	q31_t low = l.low;
+	q31_t band = l.band;
+	if (band_mode) {
+		do {
+			*currentSample = doSVF<true>(*currentSample, low, band);
+			currentSample += sampleIncrememt;
+		} while (currentSample < endSample);
+	}
+	else {
+		do {
+			*currentSample = doSVF<false>(*currentSample, low, band);
+			currentSample += sampleIncrememt;
+		} while (currentSample < endSample);
+	}
+	l.low = low;
+	l.band = band;
 }
 [[gnu::hot]] void SVFilter::doFilterStereo(q31_t* startSample, q31_t* endSample) {
 	q31_t* currentSample = startSample;
-	do {
-		q31_t outs = doSVF(*currentSample, l);
-
-		*currentSample = outs;
-		q31_t outs2 = doSVF(*(currentSample + 1), r);
-		*(currentSample + 1) = outs2;
-		currentSample += 2;
-	} while (currentSample < endSample);
+	q31_t lowL = l.low;
+	q31_t bandL = l.band;
+	q31_t lowR = r.low;
+	q31_t bandR = r.band;
+	if (band_mode) {
+		do {
+			currentSample[0] = doSVF<true>(currentSample[0], lowL, bandL);
+			currentSample[1] = doSVF<true>(currentSample[1], lowR, bandR);
+			currentSample += 2;
+		} while (currentSample < endSample);
+	}
+	else {
+		do {
+			currentSample[0] = doSVF<false>(currentSample[0], lowL, bandL);
+			currentSample[1] = doSVF<false>(currentSample[1], lowR, bandR);
+			currentSample += 2;
+		} while (currentSample < endSample);
+	}
+	l.low = lowL;
+	l.band = bandL;
+	r.low = lowR;
+	r.band = bandR;
 }
 
 q31_t SVFilter::setConfig(q31_t freq, q31_t res, FilterMode lpfMode, q31_t lpfMorph, q31_t filterGain) {
@@ -79,43 +103,32 @@ q31_t SVFilter::setConfig(q31_t freq, q31_t res, FilterMode lpfMode, q31_t lpfMo
 	return filterGain;
 }
 
-[[gnu::always_inline]] inline q31_t SVFilter::doSVF(int32_t input, SVFState& state) {
-	q31_t high = 0;
-	q31_t notch = 0;
-	q31_t lowi;
-	q31_t highi;
-	q31_t bandi;
-	q31_t low = state.low;
-	q31_t band = state.band;
-
+template <bool isBandMode>
+[[gnu::always_inline]] inline q31_t SVFilter::doSVF(int32_t input, q31_t& low, q31_t& band) const {
 	input = multiply_32x32_rshift32(in, input);
 
 	low = low + 2 * multiply_32x32_rshift32(band, fc);
-	high = input - low;
-	high = high - 2 * multiply_32x32_rshift32(band, q);
+	q31_t high = input - low - 2 * multiply_32x32_rshift32(band, q);
 	band = 2 * multiply_32x32_rshift32(high, fc) + band;
-	// notch = high + low;
 
 	// saturate band feedback
 	band = getTanHUnknown(band, 3);
 
-	lowi = low;
-	highi = high;
-	bandi = band;
+	q31_t lowi = low;
+	q31_t highi = high;
+	q31_t bandi = band;
 	// double sample to increase the cutoff frequency
 	low = low + 2 * multiply_32x32_rshift32(band, fc);
-	high = input - low;
-	high = high - 2 * multiply_32x32_rshift32(band, q);
+	high = input - low - 2 * multiply_32x32_rshift32(band, q);
 	band = 2 * multiply_32x32_rshift32(high, fc) + band;
 
-	// notch = high + low;
 	lowi = lowi + low;
 	highi = highi + high;
-	bandi = bandi + band;
 
 	q31_t result = multiply_32x32_rshift32_rounded(lowi, c_low);
 	result = multiply_accumulate_32x32_rshift32_rounded(result, highi, c_high);
-	if (band_mode) {
+	if constexpr (isBandMode) {
+		bandi = bandi + band;
 		result = multiply_accumulate_32x32_rshift32_rounded(result, bandi, c_band);
 	}
 
@@ -123,11 +136,6 @@ q31_t SVFilter::setConfig(q31_t freq, q31_t res, FilterMode lpfMode, q31_t lpfMo
 	band = getTanHUnknown(band, 3);
 	// compensate for division by two on each multiply
 	// then multiply by 1.5 to match ladders
-	result = 3 * result;
-
-	state.low = low;
-	state.band = band;
-
-	return result;
+	return 3 * result;
 }
 } // namespace deluge::dsp::filter
