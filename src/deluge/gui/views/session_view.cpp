@@ -1722,7 +1722,10 @@ extern char loopsRemainingText[];
 
 void SessionView::renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]) {
 	UI* currentUI = getCurrentUI();
-	if (currentUI != &performanceSessionView) {
+	if (currentUIMode == UI_MODE_CLIP_PRESSED_IN_SONG_VIEW && getCurrentClip()) {
+		view.displayOutputName(getCurrentClip()->output, true, getCurrentClip());
+	}
+	else if (currentUI != &performanceSessionView) {
 		renderViewDisplay(currentUI == &arrangerView ? l10n::get(l10n::String::STRING_FOR_ARRANGER_VIEW)
 		                                             : l10n::get(l10n::String::STRING_FOR_SONG_VIEW));
 	}
@@ -1826,22 +1829,96 @@ void SessionView::renderViewDisplay(char const* viewString) {
 	if (display->haveOLED()) {
 		deluge::hid::display::OLED::clearMainImage();
 
+		// Top-right: metronome icon + live BPM (matches community v1.3.0 layout)
+		DEF_STACK_STRING_BUF(tempoBPM, 12);
+		lastDisplayedTempo = playbackHandler.calculateBPMForDisplay();
+		playbackHandler.getTempoStringForOLED(lastDisplayedTempo, tempoBPM);
+		displayTempoBPM(tempoBPM, false);
+
+		// Middle: current song name (or UNSAVED), centered in title font with horizontal scroll if wide
 #if OLED_MAIN_HEIGHT_PIXELS == 64
-		int32_t yPos = OLED_MAIN_TOPMOST_PIXEL + 12;
+		int32_t yPos = OLED_MAIN_TOPMOST_PIXEL + 30;
 #else
-		int32_t yPos = OLED_MAIN_TOPMOST_PIXEL + 3;
+		int32_t yPos = OLED_MAIN_TOPMOST_PIXEL + 17;
 #endif
+		char const* name = currentSong->name.isEmpty() ? "UNSAVED" : currentSong->name.get();
+		int32_t stringLengthPixels = static_cast<int32_t>(strlen(name)) * kTextTitleSpacingX;
 
-		yPos = yPos + 12;
+		if (stringLengthPixels <= OLED_MAIN_WIDTH_PIXELS) {
+			deluge::hid::display::OLED::drawStringCentred(name, yPos, deluge::hid::display::OLED::oledMainImage[0],
+			                                              OLED_MAIN_WIDTH_PIXELS, kTextTitleSpacingX, kTextTitleSizeY);
+		}
+		else {
+			deluge::hid::display::OLED::drawString(name, 0, yPos, deluge::hid::display::OLED::oledMainImage[0],
+			                                       OLED_MAIN_WIDTH_PIXELS, kTextTitleSpacingX, kTextTitleSizeY);
+			deluge::hid::display::OLED::setupSideScroller(0, name, 0, OLED_MAIN_WIDTH_PIXELS, yPos,
+			                                              yPos + kTextTitleSizeY, kTextTitleSpacingX, kTextTitleSizeY,
+			                                              false);
+		}
 
-		deluge::hid::display::OLED::drawStringCentred(viewString, yPos, deluge::hid::display::OLED::oledMainImage[0],
-		                                              OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
+		// Bottom-left: current root note and scale name
+		DEF_STACK_STRING_BUF(rootNoteAndScaleName, 40);
+		currentSong->getCurrentRootNoteAndScaleName(rootNoteAndScaleName);
+		displayCurrentRootNoteAndScaleName(rootNoteAndScaleName, false);
+
 		if (!display->hasPopup()) {
 			deluge::hid::display::OLED::sendMainImage();
 		}
 	}
-	else {
+	else if (viewString) {
 		display->setScrollingText(viewString);
+	}
+}
+
+void SessionView::displayTempoBPM(StringBuf& tempoBPM, bool clearArea) {
+	int32_t yPos = OLED_MAIN_TOPMOST_PIXEL + 3;
+	int32_t metronomeIconSpacingX = 7 + 3;
+
+	if (clearArea) {
+		deluge::hid::display::OLED::clearAreaExact(OLED_MAIN_WIDTH_PIXELS - (kTextSpacingX * 6) - metronomeIconSpacingX,
+		                                           OLED_MAIN_TOPMOST_PIXEL, OLED_MAIN_WIDTH_PIXELS - 1,
+		                                           yPos + kTextSpacingY, deluge::hid::display::OLED::oledMainImage);
+	}
+
+	deluge::hid::display::OLED::drawStringAlignRight(tempoBPM.c_str(), yPos,
+	                                                 deluge::hid::display::OLED::oledMainImage[0],
+	                                                 OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
+
+	int32_t stringLength = static_cast<int32_t>(tempoBPM.size());
+	int32_t metronomeIconStartX = OLED_MAIN_WIDTH_PIXELS - (kTextSpacingX * stringLength) - metronomeIconSpacingX;
+	deluge::hid::display::OLED::drawGraphicMultiLine(deluge::hid::display::OLED::metronomeIcon, metronomeIconStartX,
+	                                                 yPos, 7, deluge::hid::display::OLED::oledMainImage[0]);
+}
+
+void SessionView::displayCurrentRootNoteAndScaleName(StringBuf& rootNoteAndScaleName, bool clearArea) {
+	int32_t yPos = OLED_MAIN_TOPMOST_PIXEL + 32;
+
+	if (clearArea) {
+		deluge::hid::display::OLED::clearAreaExact(0, yPos, OLED_MAIN_WIDTH_PIXELS - 1, yPos + kTextSpacingY,
+		                                           deluge::hid::display::OLED::oledMainImage);
+	}
+
+	deluge::hid::display::OLED::drawString(rootNoteAndScaleName.c_str(), 0, yPos,
+	                                       deluge::hid::display::OLED::oledMainImage[0], OLED_MAIN_WIDTH_PIXELS,
+	                                       kTextSpacingX, kTextSpacingY);
+}
+
+void SessionView::displayPotentialTempoChange(UI* ui) {
+	if (currentUIMode == UI_MODE_HOLDING_ARRANGEMENT_ROW || currentUIMode == UI_MODE_HOLDING_ARRANGEMENT_ROW_AUDITION
+	    || currentUIMode == UI_MODE_CLIP_PRESSED_IN_SONG_VIEW) {
+		return;
+	}
+
+	if (getCurrentUI() == ui && !deluge::hid::display::OLED::isPermanentPopupPresent()) {
+		float tempo = playbackHandler.calculateBPMForDisplay();
+		float diff = std::abs(tempo - lastDisplayedTempo);
+		if (diff > 0.5f) {
+			DEF_STACK_STRING_BUF(tempoBPM, 12);
+			playbackHandler.getTempoStringForOLED(tempo, tempoBPM);
+			displayTempoBPM(tempoBPM, true);
+			deluge::hid::display::OLED::sendMainImage();
+			lastDisplayedTempo = tempo;
+		}
 	}
 }
 
@@ -1939,6 +2016,10 @@ void SessionView::graphicsRoutine() {
 	bool vuChanged = false;
 	if (view.potentiallyRenderVUMeter(PadLEDs::image, &vuChanged) && vuChanged) {
 		PadLEDs::sendOutSidebarColours();
+	}
+
+	if (display->haveOLED()) {
+		displayPotentialTempoChange(this);
 	}
 
 	uint8_t tickSquares[kDisplayHeight];

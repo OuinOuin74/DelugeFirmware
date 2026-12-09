@@ -100,6 +100,18 @@ const uint8_t OLED::lockIcon[] = {
     0b11111000, //<
 };
 
+const uint8_t OLED::metronomeIcon[] = {
+    0b11100000, //<
+    0b11011100, //<
+    0b11000011, //<
+    0b11100001, //<
+    0b11010011, //<
+    0b11011000, //<
+    0b11100100, //<
+};
+
+static bool permanentPopupPresent = false;
+
 #if ENABLE_TEXT_OUTPUT
 uint16_t renderStartTime;
 #endif
@@ -109,6 +121,7 @@ void OLED::clearMainImage() {
 	renderStartTime = *TCNT[TIMER_SYSTEM_FAST];
 #endif
 
+	permanentPopupPresent = false;
 	stopBlink();
 	stopScrollingAnimation();
 	memset(oledMainImage, 0,
@@ -659,6 +672,9 @@ bool OLED::isPopupPresent() {
 bool OLED::isPopupPresentOfType(DisplayPopupType type) {
 	return oledPopupWidth && popupType == type;
 }
+bool OLED::isPermanentPopupPresent() {
+	return permanentPopupPresent;
+}
 
 void copyRowWithMask(uint8_t destMask, uint8_t sourceRow[], uint8_t destRow[], int32_t minX, int32_t maxX) {
 	uint8_t sourceMask = ~destMask;
@@ -815,6 +831,7 @@ lookAtNextSpace:
 }
 
 void OLED::drawPermanentPopupLookingText(char const* text) {
+	permanentPopupPresent = true;
 	TextLineBreakdown textLineBreakdown;
 	textLineBreakdown.maxCharsPerLine = 19;
 

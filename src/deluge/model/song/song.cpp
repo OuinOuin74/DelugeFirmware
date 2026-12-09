@@ -6056,16 +6056,31 @@ doHibernatingInstruments:
 	return Error::NONE;
 }
 
-void Song::displayCurrentRootNoteAndScaleName() {
-	DEF_STACK_STRING_BUF(popupMsg, 40);
+void Song::getCurrentRootNoteAndScaleName(StringBuf& buffer) {
 	char noteName[5];
 	int32_t isNatural = 1; // gets modified inside noteCodeToString to be 0 if sharp.
 	noteCodeToString(currentSong->rootNote, noteName, &isNatural);
 
-	popupMsg.append(noteName);
+	buffer.append(noteName);
 	if (display->haveOLED()) {
-		popupMsg.append(" ");
-		popupMsg.append(getScaleName(getCurrentPresetScale()));
+		buffer.append(" ");
+		buffer.append(getScaleName(getCurrentPresetScale()));
+	}
+}
+
+void Song::displayCurrentRootNoteAndScaleName() {
+	DEF_STACK_STRING_BUF(popupMsg, 40);
+	getCurrentRootNoteAndScaleName(popupMsg);
+	if (display->haveOLED()) {
+		UI* currentUI = getCurrentUI();
+		bool isSongOrArrangerView = (currentUI == &sessionView || currentUI == &arrangerView);
+		// Update scale directly on OLED in Song / Arranger View instead of popping up a box
+		if (isSongOrArrangerView && !deluge::hid::display::OLED::isPermanentPopupPresent()
+		    && currentUIMode != UI_MODE_HOLDING_ARRANGEMENT_ROW && currentUIMode != UI_MODE_CLIP_PRESSED_IN_SONG_VIEW) {
+			sessionView.displayCurrentRootNoteAndScaleName(popupMsg, true);
+			deluge::hid::display::OLED::sendMainImage();
+			return;
+		}
 	}
 	display->displayPopup(popupMsg.c_str());
 }

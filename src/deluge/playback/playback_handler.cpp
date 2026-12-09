@@ -29,6 +29,7 @@
 #include "gui/views/view.h"
 #include "hid/buttons.h"
 #include "hid/display/display.h"
+#include "hid/display/oled.h"
 #include "hid/led/indicator_leds.h"
 #include "hid/led/pad_leds.h"
 #include "hid/matrix/matrix_driver.h"
@@ -2133,8 +2134,12 @@ void PlaybackHandler::displayTempoFromParams(int32_t magnitude, int8_t whichValu
 }
 
 void PlaybackHandler::displayTempoByCalculation() {
-	float bpm = calculateBPM(getTimePerInternalTickFloat());
+	float bpm = calculateBPMForDisplay();
 	displayTempoBPM(bpm);
+}
+
+float PlaybackHandler::calculateBPMForDisplay() {
+	return calculateBPM(getTimePerInternalTickFloat());
 }
 
 float PlaybackHandler::calculateBPM(float timePerInternalTick) {
@@ -2149,17 +2154,40 @@ float PlaybackHandler::calculateBPM(float timePerInternalTick) {
 	return tempoBPM;
 }
 
+void PlaybackHandler::getTempoStringForOLED(float tempoBPM, StringBuf& buffer) {
+	if (currentSong->timePerTimerTickBig <= ((uint64_t)kMinTimePerTimerTick << 32) || tempoBPM >= 9999.5f) {
+		buffer.append("FAST");
+	}
+	else {
+		char numBuf[16];
+		int32_t numDecimalPlaces = (tempoBPM >= 1000.0f || isExternalClockActive()) ? 0 : 2;
+		floatToString(tempoBPM, numBuf, 0, numDecimalPlaces);
+		buffer.append(numBuf);
+	}
+}
+
 void PlaybackHandler::displayTempoBPM(float tempoBPM) {
 	if (display->haveOLED()) {
-		char buffer[27];
-		strcpy(buffer, "Tempo: ");
-		if (currentSong->timePerTimerTickBig <= ((uint64_t)kMinTimePerTimerTick << 32)) {
-			strcpy(&buffer[7], "FAST");
+		UI* currentUI = getCurrentUI();
+		// In Song or Arranger view, update tempo in-place on OLED instead of showing a popup
+		// (except when holding an arrangement row or clip pad)
+		if ((currentUI == &sessionView && currentUIMode != UI_MODE_CLIP_PRESSED_IN_SONG_VIEW)
+		    || (currentUI == &arrangerView && currentUIMode != UI_MODE_HOLDING_ARRANGEMENT_ROW
+		        && currentUIMode != UI_MODE_HOLDING_ARRANGEMENT_ROW_AUDITION)) {
+			if (!deluge::hid::display::OLED::isPermanentPopupPresent()) {
+				sessionView.lastDisplayedTempo = tempoBPM;
+				DEF_STACK_STRING_BUF(tempoText, 12);
+				getTempoStringForOLED(tempoBPM, tempoText);
+				sessionView.displayTempoBPM(tempoText, true);
+				deluge::hid::display::OLED::sendMainImage();
+				return;
+			}
 		}
-		else {
-			floatToString(tempoBPM, &buffer[7], 0, 3);
-		}
-		display->popupTextTemporary(buffer);
+
+		DEF_STACK_STRING_BUF(buffer, 27);
+		buffer.append("Tempo: ");
+		getTempoStringForOLED(tempoBPM, buffer);
+		display->popupTextTemporary(buffer.c_str());
 	}
 	else {
 		if (tempoBPM >= 9999.5) {

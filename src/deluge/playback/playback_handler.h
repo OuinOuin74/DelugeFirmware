@@ -41,6 +41,7 @@ class Kit;
 class Clip;
 class Action;
 class MIDIDevice;
+class StringBuf;
 
 constexpr uint16_t metronomeValuesBPM[16] = {
     60, 63, 66, 69, 72, 76, 80, 84, 88, 92, 96, 100, 104, 108, 112, 116,
@@ -195,6 +196,8 @@ public:
 
 	void songSelectReceived(uint8_t songId);
 	float calculateBPM(float timePerInternalTick);
+	float calculateBPMForDisplay();
+	void getTempoStringForOLED(float tempoBPM, StringBuf& buffer);
 	void switchToArrangement();
 	void switchToSession();
 	void finishTempolessRecording(bool startPlaybackAgain, int32_t buttonLatencyForTempolessRecord,
@@ -211,6 +214,7 @@ public:
 	bool currentlySendingMIDIOutputClocks();
 
 	inline bool isEitherClockActive() { return (playbackState & PLAYBACK_CLOCK_EITHER_ACTIVE); }
+	inline bool isExternalClockActive() const { return (playbackState & PLAYBACK_CLOCK_EXTERNAL_ACTIVE) != 0; }
 
 private:
 	uint32_t timerTicksToOutputTicks(uint32_t timerTicks);

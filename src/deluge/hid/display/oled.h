@@ -74,6 +74,7 @@ public:
 	static void popupText(char const* text, bool persistent = false, DisplayPopupType type = DisplayPopupType::GENERAL);
 	static bool isPopupPresent();
 	static bool isPopupPresentOfType(DisplayPopupType type = DisplayPopupType::GENERAL);
+	static bool isPermanentPopupPresent();
 
 	static void displayWorkingAnimation(char const* word);
 
@@ -105,6 +106,7 @@ public:
 	static const uint8_t downArrowIcon[];
 	static const uint8_t rightArrowIcon[];
 	static const uint8_t lockIcon[];
+	static const uint8_t metronomeIcon[];
 
 	void removeWorkingAnimation() override;
 	void timerRoutine() override;

@@ -26,6 +26,7 @@ class Editor;
 class InstrumentClip;
 class Clip;
 class ModelStack;
+class StringBuf;
 
 enum SessionGridMode : uint8_t {
 	SessionGridModeEdit,
@@ -95,6 +96,11 @@ public:
 	ActionResult verticalScrollOneSquare(int32_t direction);
 
 	void renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]);
+	void displayTempoBPM(StringBuf& tempoBPM, bool clearArea);
+	void displayCurrentRootNoteAndScaleName(StringBuf& rootNoteAndScaleName, bool clearArea);
+	void displayPotentialTempoChange(UI* ui);
+
+	float lastDisplayedTempo = 0.0f;
 
 	// 7SEG only
 	void redrawNumericDisplay();
@@ -120,7 +126,7 @@ public:
 	UIType getUIType() { return UIType::SESSION_VIEW; }
 
 private:
-	void renderViewDisplay(char const* viewString);
+	void renderViewDisplay(char const* viewString = nullptr);
 	void sectionPadAction(uint8_t y, bool on);
 	void clipPressEnded();
 	void drawSectionRepeatNumber();
