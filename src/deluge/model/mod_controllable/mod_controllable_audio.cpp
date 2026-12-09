@@ -1794,8 +1794,12 @@ void ModControllableAudio::clearModFXMemory() {
 		for (int i = 0; i < 8; i++) {
 			grains[i].length = 0;
 		}
+		if (modFXGrainBuffer) {
+			memset(modFXGrainBuffer, 0, kModFXGrainBufferSize * sizeof(StereoSample));
+		}
 		grainInitialized = false;
 		modFXGrainBufferWriteIndex = 0;
+		wrapsToShutdown = 0;
 	}
 	else if (modFXType == ModFXType::PHASER) {
 		memset(allpassMemory, 0, sizeof(allpassMemory));

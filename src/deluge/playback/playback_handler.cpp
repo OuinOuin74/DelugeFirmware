@@ -213,6 +213,7 @@ void PlaybackHandler::playButtonPressed(int32_t buttonPressLatency) {
 
 		// Or, normal
 		else {
+			bool killAllSoundNow = Buttons::isShiftButtonPressed();
 
 			// If playing synced to analog clock input and it's on auto-start mode, don't let them stop, because it'd
 			// just auto-start again
@@ -223,10 +224,16 @@ void PlaybackHandler::playButtonPressed(int32_t buttonPressLatency) {
 			}
 			else if (!isEitherClockActive()) {
 				finishTempolessRecording(false, buttonPressLatency);
+				if (killAllSoundNow) {
+					AudioEngine::killAllSound();
+				}
 				return;
 			}
 
 			endPlayback();
+			if (killAllSoundNow) {
+				AudioEngine::killAllSound();
+			}
 		}
 	}
 }

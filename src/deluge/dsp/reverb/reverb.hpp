@@ -41,6 +41,18 @@ public:
 
 	Model getModel() { return model_; }
 
+	void clear() {
+		using namespace reverb;
+		switch (model_) {
+		case Model::FREEVERB:
+			reverb_as<Freeverb>().mute();
+			break;
+		case Model::MUTABLE:
+			reverb_as<Mutable>().Clear();
+			break;
+		}
+	}
+
 	void process(std::span<int32_t> input, std::span<StereoSample> output) override {
 		using namespace reverb;
 		switch (model_) {

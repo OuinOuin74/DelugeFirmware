@@ -247,6 +247,52 @@ void unassignAllVoices(bool deletingSong) {
 	}
 }
 
+void killAllSound() {
+	unassignAllVoices(false);
+	stopAnyPreviewing();
+
+	if (currentSong) {
+		for (Output* output = currentSong->firstOutput; output; output = output->next) {
+			if (output->type == OutputType::SYNTH) {
+				auto* sound = static_cast<SoundInstrument*>(output);
+				sound->getArp()->reset();
+				sound->wontBeRenderedForAWhile();
+				sound->clearModFXMemory();
+				sound->compressor.reset();
+				sound->reassessRenderSkippingStatus(nullptr, true);
+			}
+			else if (output->type == OutputType::KIT) {
+				auto* kit = static_cast<Kit*>(output);
+				for (Drum* drum = kit->firstDrum; drum; drum = drum->next) {
+					if (drum->type == DrumType::SOUND) {
+						auto* sd = static_cast<SoundDrum*>(drum);
+						sd->getArp()->reset();
+						sd->wontBeRenderedForAWhile();
+						sd->clearModFXMemory();
+						sd->compressor.reset();
+						sd->reassessRenderSkippingStatus(nullptr, true);
+					}
+				}
+				kit->wontBeRenderedForAWhile();
+				kit->clearModFXMemory();
+				kit->compressor.reset();
+			}
+			else if (output->type == OutputType::AUDIO) {
+				auto* audioOut = static_cast<AudioOutput*>(output);
+				audioOut->wontBeRenderedForAWhile();
+				audioOut->clearModFXMemory();
+				audioOut->compressor.reset();
+			}
+		}
+
+		currentSong->globalEffectable.wontBeRenderedForAWhile();
+		currentSong->globalEffectable.clearModFXMemory();
+		currentSong->globalEffectable.compressor.reset();
+	}
+
+	reverb.clear();
+}
+
 void songSwapAboutToHappen() {
 	// Otherwise, a timer might get called and try to access Clips that we may have deleted below
 	uiTimerManager.unsetTimer(TimerName::PLAY_ENABLE_FLASH);

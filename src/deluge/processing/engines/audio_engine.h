@@ -137,6 +137,7 @@ void disposeOfVoice(Voice* voice);
 
 void songSwapAboutToHappen();
 void unassignAllVoices(bool deletingSong = false);
+void killAllSound();
 void logAction(char const* string);
 void logAction(int32_t number);
 

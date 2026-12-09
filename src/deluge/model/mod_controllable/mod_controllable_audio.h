@@ -163,6 +163,7 @@ public:
 
 	MidiKnobArray midiKnobArray;
 	int32_t postReverbVolumeLastTime;
+	void clearModFXMemory();
 
 protected:
 	void processFX(StereoSample* buffer, int32_t numSamples, ModFXType modFXType, int32_t modFXRate, int32_t modFXDepth,
@@ -174,7 +175,6 @@ protected:
 	void switchDelaySyncLevel();
 	void switchLPFMode();
 	void switchHPFMode();
-	void clearModFXMemory();
 
 	/// What kind of unpatched parameters this ModControllable uses.
 	///

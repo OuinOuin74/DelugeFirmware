@@ -29,7 +29,13 @@ public:
 
 	void process(std::span<int32_t> in, std::span<StereoSample> output) override;
 
-	inline void Clear() { engine_.Clear(); }
+	inline void Clear() {
+		engine_.Clear();
+		lp_decay_1_ = 0.f;
+		lp_decay_2_ = 0.f;
+		hp_l_ = 0.f;
+		hp_r_ = 0.f;
+	}
 
 	static constexpr float kOutputGain = 15.f * 4294967296.f;
 	static constexpr float kReverbTimeMin = 0.01f;
