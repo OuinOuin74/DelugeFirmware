@@ -5239,10 +5239,11 @@ void InstrumentClipView::noteRowChanged(InstrumentClip* clip, NoteRow* noteRow) 
 		return;
 	}
 
-	if (clip == getCurrentInstrumentClip()) {
+	if (clip == getCurrentInstrumentClip() && noteRow) {
 		for (int32_t yDisplay = 0; yDisplay < kDisplayHeight; yDisplay++) {
-			if (getCurrentInstrumentClip()->getNoteRowOnScreen(yDisplay, currentSong)) {
+			if (getCurrentInstrumentClip()->getNoteRowOnScreen(yDisplay, currentSong) == noteRow) {
 				uiNeedsRendering(this, 1 << yDisplay, 0);
+				break;
 			}
 		}
 	}

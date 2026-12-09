@@ -40,6 +40,10 @@ Encoder::Encoder() {
 void Encoder::read() {
 	bool pinANewVal = readInput(portA, pinA);
 	bool pinBNewVal = readInput(portB, pinB);
+	readValues(pinANewVal, pinBNewVal);
+}
+
+void Encoder::readValues(bool pinANewVal, bool pinBNewVal) {
 
 	// If they've both changed...
 	if (pinANewVal != pinALastSwitch && pinBNewVal != pinBLastSwitch) {

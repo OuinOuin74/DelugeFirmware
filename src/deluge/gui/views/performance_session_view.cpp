@@ -295,7 +295,8 @@ void PerformanceSessionView::graphicsRoutine() {
 
 	// if we're not currently selecting a clip
 	if (!((currentSong->lastClipInstanceEnteredStartPos != -1) && arrangerView.getClipForSelection())) {
-		if (view.potentiallyRenderVUMeter(PadLEDs::image)) {
+		bool vuChanged = false;
+		if (view.potentiallyRenderVUMeter(PadLEDs::image, &vuChanged) && vuChanged) {
 			PadLEDs::sendOutSidebarColours();
 		}
 	}

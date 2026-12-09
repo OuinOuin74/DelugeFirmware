@@ -70,6 +70,13 @@ private:
 	// initialize
 	void init();
 	void initMapping(int32_t mapping[kDisplayWidth][kDisplayHeight]);
+	void rebuildCCLookupTables();
+
+	static constexpr uint8_t kNoMappedCell = 0xFF;
+	uint8_t ccLookupHead[kMaxMIDIValue + 1];
+	uint8_t ccLookupNext[kDisplayWidth * kDisplayHeight];
+	uint8_t mappedCells[kDisplayWidth * kDisplayHeight];
+	uint8_t numMappedCells;
 
 	Clip* getSelectedOrActiveClip();
 	Clip* getSelectedClip();

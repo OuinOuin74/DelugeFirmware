@@ -1059,7 +1059,14 @@ void PatchCableSet::notifyParamModifiedInSomeWay(ModelStackWithAutoParam const* 
 		}
 	}
 
-	AudioEngine::mustUpdateReverbParamsBeforeNextRender = true; // Surely this could be more targeted?
+	PatchSource sReverb;
+	ParamDescriptor destForReverb;
+	dissectParamId(modelStack->paramId, &destForReverb, &sReverb);
+	int32_t destParam = destForReverb.getJustTheParam();
+	if (destParam == params::GLOBAL_REVERB_AMOUNT || destParam == params::GLOBAL_VOLUME_POST_REVERB_SEND
+	    || destParam == params::GLOBAL_VOLUME_POST_FX) {
+		AudioEngine::mustUpdateReverbParamsBeforeNextRender = true;
+	}
 }
 
 void PatchCableSet::remotelySwapParamState(AutoParamState* state, ModelStackWithParamId* modelStack) {

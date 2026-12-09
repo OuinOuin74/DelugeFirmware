@@ -2144,24 +2144,25 @@ bool ArrangerView::renderRow(ModelStack* modelStack, int32_t yDisplay, int32_t x
 		newStartSquare = std::max(newStartSquare, 0_i32);
 		newEndSquare = std::min(newEndSquare, renderWidth);
 
-		if (blinkOn) {
-			imageThisRow[newStartSquare] = clipInstance->getColour();
-			int32_t lengthInSquares = newEndSquare - newStartSquare;
-			if (lengthInSquares >= 2) {
-				imageThisRow[newStartSquare + 3] = imageThisRow[newStartSquare].forTail();
-			}
-			for (int32_t x = newStartSquare + 2; x < newEndSquare; x++) {
-				imageThisRow[x] = imageThisRow[newStartSquare + 3];
-			}
+		if (newStartSquare < newEndSquare) {
+			if (blinkOn) {
+				imageThisRow[newStartSquare] = clipInstance->getColour();
+				int32_t lengthInSquares = newEndSquare - newStartSquare;
+				if (lengthInSquares >= 2) {
+					imageThisRow[newStartSquare + 1] = imageThisRow[newStartSquare].forTail();
+				}
+				for (int32_t x = newStartSquare + 2; x < newEndSquare; x++) {
+					imageThisRow[x] = imageThisRow[newStartSquare + 1];
+				}
 
-			if (!rightOnSquare) {
-				imageThisRow[newStartSquare] = imageThisRow[newStartSquare].forBlur();
+				if (!rightOnSquare) {
+					imageThisRow[newStartSquare] = imageThisRow[newStartSquare].forBlur();
+				}
 			}
-		}
-		else {
-			for (auto* it = &imageThisRow[newStartSquare];
-			     it != &imageThisRow[newStartSquare] + (newEndSquare - newStartSquare); it++) {
-				*it = colours::black;
+			else {
+				for (auto* it = &imageThisRow[newStartSquare]; it < &imageThisRow[newEndSquare]; it++) {
+					*it = colours::black;
+				}
 			}
 		}
 	}
@@ -2970,7 +2971,8 @@ void ArrangerView::graphicsRoutine() {
 		}
 	}
 
-	if (view.potentiallyRenderVUMeter(PadLEDs::image)) {
+	bool vuChanged = false;
+	if (view.potentiallyRenderVUMeter(PadLEDs::image, &vuChanged) && vuChanged) {
 		PadLEDs::sendOutSidebarColours();
 	}
 

@@ -1936,7 +1936,8 @@ void SessionView::graphicsRoutine() {
 		}
 	}
 
-	if (view.potentiallyRenderVUMeter(PadLEDs::image)) {
+	bool vuChanged = false;
+	if (view.potentiallyRenderVUMeter(PadLEDs::image, &vuChanged) && vuChanged) {
 		PadLEDs::sendOutSidebarColours();
 	}
 

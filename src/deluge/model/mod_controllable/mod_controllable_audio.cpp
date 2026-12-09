@@ -280,11 +280,9 @@ void ModControllableAudio::processFX(StereoSample* buffer, int32_t numSamples, M
 		}
 
 		StereoSample* currentSample = buffer;
-		do {
-
-			int32_t lfoOutput = modFXLFO.render(1, modFXLFOWaveType, modFXRate);
-
-			if (modFXType == ModFXType::PHASER) {
+		if (modFXType == ModFXType::PHASER) {
+			do {
+				int32_t lfoOutput = modFXLFO.render(1, modFXLFOWaveType, modFXRate);
 
 				// "1" is sorta represented by 1073741824 here
 				int32_t _a1 =
@@ -307,156 +305,181 @@ void ModControllableAudio::processFX(StereoSample* buffer, int32_t numSamples, M
 
 				currentSample->l += phaserMemory.l;
 				currentSample->r += phaserMemory.r;
-			}
-			else if (modFXType == ModFXType::GRAIN && modFXGrainBuffer) {
-				if (modFXGrainBufferWriteIndex >= kModFXGrainBufferSize) {
-					modFXGrainBufferWriteIndex = 0;
-					wrapsToShutdown -= 1;
+			} while (++currentSample != bufferEnd);
+		}
+		else if (modFXType == ModFXType::GRAIN) {
+			if (modFXGrainBuffer) {
+				int32_t grainTriggerCountdown =
+				    (modFXGrainBufferWriteIndex >= kModFXGrainBufferSize) ? 0 : (modFXGrainBufferWriteIndex % grainRate);
+				if (grainTriggerCountdown != 0) {
+					grainTriggerCountdown = grainRate - grainTriggerCountdown;
 				}
-				int32_t writeIndex = modFXGrainBufferWriteIndex; // % kModFXGrainBufferSize
-				if (modFXGrainBufferWriteIndex % grainRate == 0) {
-					for (int32_t i = 0; i < 8; i++) {
-						if (grains[i].length <= 0) {
-							grains[i].length = grainSize;
-							int32_t spray = random(kModFXGrainBufferSize >> 1) - (kModFXGrainBufferSize >> 2);
-							grains[i].startPoint =
-							    (modFXGrainBufferWriteIndex + kModFXGrainBufferSize - grainShift + spray)
-							    & kModFXGrainBufferIndexMask;
-							grains[i].counter = 0;
-							grains[i].rev = (getRandom255() < 76);
-
-							int32_t pitchRand = getRandom255();
-							switch (grainPitchType) {
-							case -2:
-								grains[i].pitch = (pitchRand < 76) ? 2048 : 1024; // unison + octave + reverse
-								grains[i].rev = 1;
-								break;
-							case -1:
-								grains[i].pitch = (pitchRand < 76) ? 512 : 1024; // unison + octave lower
-								break;
-							case 0:
-								grains[i].pitch = (pitchRand < 76) ? 2048 : 1024; // unison + octave (default)
-								break;
-							case 1:
-								grains[i].pitch = (pitchRand < 76) ? 1534 : 2048; // 5th + octave
-								break;
-							case 2:
-								grains[i].pitch = (pitchRand < 25)    ? 512
-								                  : (pitchRand < 153) ? 2048
-								                                      : 1024; // unison + octave + octave lower
-								break;
-							}
-							if (grains[i].rev) {
+				do {
+					if (modFXGrainBufferWriteIndex >= kModFXGrainBufferSize) {
+						modFXGrainBufferWriteIndex = 0;
+						wrapsToShutdown -= 1;
+						grainTriggerCountdown = 0;
+					}
+					int32_t writeIndex = modFXGrainBufferWriteIndex; // % kModFXGrainBufferSize
+					if (grainTriggerCountdown == 0) {
+						grainTriggerCountdown = grainRate;
+						for (int32_t i = 0; i < 8; i++) {
+							if (grains[i].length <= 0) {
+								grains[i].length = grainSize;
+								int32_t spray = random(kModFXGrainBufferSize >> 1) - (kModFXGrainBufferSize >> 2);
 								grains[i].startPoint =
-								    (writeIndex + kModFXGrainBufferSize - 1) & kModFXGrainBufferIndexMask;
-								grains[i].length =
-								    (grains[i].pitch > 1024)
-								        ? std::min<int32_t>(grains[i].length, 21659)  // Buffer length*0.3305
-								        : std::min<int32_t>(grains[i].length, 30251); // 1.48s - 0.8s
-							}
-							else {
-								if (grains[i].pitch > 1024) {
-									int32_t startPointMax =
-									    (writeIndex + grains[i].length - ((grains[i].length * grains[i].pitch) >> 10)
-									     + kModFXGrainBufferSize)
-									    & kModFXGrainBufferIndexMask;
-									if (!(grains[i].startPoint < startPointMax && grains[i].startPoint > writeIndex)) {
-										grains[i].startPoint =
-										    (startPointMax + kModFXGrainBufferSize - 1) & kModFXGrainBufferIndexMask;
-									}
-								}
-								else if (grains[i].pitch < 1024) {
-									int32_t startPointMax =
-									    (writeIndex + grains[i].length - ((grains[i].length * grains[i].pitch) >> 10)
-									     + kModFXGrainBufferSize)
-									    & kModFXGrainBufferIndexMask;
+								    (modFXGrainBufferWriteIndex + kModFXGrainBufferSize - grainShift + spray)
+								    & kModFXGrainBufferIndexMask;
+								grains[i].counter = 0;
+								grains[i].rev = (getRandom255() < 76);
 
-									if (!(grains[i].startPoint > startPointMax && grains[i].startPoint < writeIndex)) {
-										grains[i].startPoint =
-										    (writeIndex + kModFXGrainBufferSize - 1) & kModFXGrainBufferIndexMask;
-									}
+								int32_t pitchRand = getRandom255();
+								switch (grainPitchType) {
+								case -2:
+									grains[i].pitch = (pitchRand < 76) ? 2048 : 1024; // unison + octave + reverse
+									grains[i].rev = 1;
+									break;
+								case -1:
+									grains[i].pitch = (pitchRand < 76) ? 512 : 1024; // unison + octave lower
+									break;
+								case 0:
+									grains[i].pitch = (pitchRand < 76) ? 2048 : 1024; // unison + octave (default)
+									break;
+								case 1:
+									grains[i].pitch = (pitchRand < 76) ? 1534 : 2048; // 5th + octave
+									break;
+								case 2:
+									grains[i].pitch = (pitchRand < 25)    ? 512
+									                  : (pitchRand < 153) ? 2048
+									                                      : 1024; // unison + octave + octave lower
+									break;
 								}
-							}
-							if (!grainInitialized) {
-								if (!grains[i].rev) { // forward
-									grains[i].pitch = 1024;
-									if (modFXGrainBufferWriteIndex > 13231) {
-										int32_t newStartPoint =
-										    std::max<int32_t>(440, random(modFXGrainBufferWriteIndex - 2));
-										grains[i].startPoint = (writeIndex - newStartPoint + kModFXGrainBufferSize)
-										                       & kModFXGrainBufferIndexMask;
-									}
-									else {
-										grains[i].length = 0;
-									}
+								if (grains[i].rev) {
+									grains[i].startPoint =
+									    (writeIndex + kModFXGrainBufferSize - 1) & kModFXGrainBufferIndexMask;
+									grains[i].length =
+									    (grains[i].pitch > 1024)
+									        ? std::min<int32_t>(grains[i].length, 21659)  // Buffer length*0.3305
+									        : std::min<int32_t>(grains[i].length, 30251); // 1.48s - 0.8s
 								}
 								else {
-									grains[i].pitch = std::min<int32_t>(grains[i].pitch, 1024);
-									if (modFXGrainBufferWriteIndex > 13231) {
-										grains[i].length =
-										    std::min<int32_t>(grains[i].length, modFXGrainBufferWriteIndex - 2);
-										grains[i].startPoint =
-										    (writeIndex - 1 + kModFXGrainBufferSize) & kModFXGrainBufferIndexMask;
+									if (grains[i].pitch > 1024) {
+										int32_t startPointMax =
+										    (writeIndex + grains[i].length
+										     - ((grains[i].length * grains[i].pitch) >> 10) + kModFXGrainBufferSize)
+										    & kModFXGrainBufferIndexMask;
+										if (!(grains[i].startPoint < startPointMax
+										      && grains[i].startPoint > writeIndex)) {
+											grains[i].startPoint =
+											    (startPointMax + kModFXGrainBufferSize - 1)
+											    & kModFXGrainBufferIndexMask;
+										}
 									}
-									else {
-										grains[i].length = 0;
+									else if (grains[i].pitch < 1024) {
+										int32_t startPointMax =
+										    (writeIndex + grains[i].length
+										     - ((grains[i].length * grains[i].pitch) >> 10) + kModFXGrainBufferSize)
+										    & kModFXGrainBufferIndexMask;
+
+										if (!(grains[i].startPoint > startPointMax
+										      && grains[i].startPoint < writeIndex)) {
+											grains[i].startPoint =
+											    (writeIndex + kModFXGrainBufferSize - 1) & kModFXGrainBufferIndexMask;
+										}
 									}
 								}
+								if (!grainInitialized) {
+									if (!grains[i].rev) { // forward
+										grains[i].pitch = 1024;
+										if (modFXGrainBufferWriteIndex > 13231) {
+											int32_t newStartPoint =
+											    std::max<int32_t>(440, random(modFXGrainBufferWriteIndex - 2));
+											grains[i].startPoint =
+											    (writeIndex - newStartPoint + kModFXGrainBufferSize)
+											    & kModFXGrainBufferIndexMask;
+										}
+										else {
+											grains[i].length = 0;
+										}
+									}
+									else {
+										grains[i].pitch = std::min<int32_t>(grains[i].pitch, 1024);
+										if (modFXGrainBufferWriteIndex > 13231) {
+											grains[i].length =
+											    std::min<int32_t>(grains[i].length, modFXGrainBufferWriteIndex - 2);
+											grains[i].startPoint =
+											    (writeIndex - 1 + kModFXGrainBufferSize) & kModFXGrainBufferIndexMask;
+										}
+										else {
+											grains[i].length = 0;
+										}
+									}
+								}
+								if (grains[i].length > 0) {
+									grains[i].volScale = (2147483647 / (grains[i].length >> 1));
+									grains[i].volScaleMax = grains[i].volScale * (grains[i].length >> 1);
+									shouldDoPanning((getRandom255() - 128) << 23, &grains[i].panVolL,
+									                &grains[i].panVolR); // Pan Law 0
+								}
+								break;
 							}
-							if (grains[i].length > 0) {
-								grains[i].volScale = (2147483647 / (grains[i].length >> 1));
-								grains[i].volScaleMax = grains[i].volScale * (grains[i].length >> 1);
-								shouldDoPanning((getRandom255() - 128) << 23, &grains[i].panVolL,
-								                &grains[i].panVolR); // Pan Law 0
-							}
-							break;
 						}
 					}
-				}
+					grainTriggerCountdown--;
 
-				int32_t grains_l = 0;
-				int32_t grains_r = 0;
-				for (int32_t i = 0; i < 8; i++) {
-					if (grains[i].length > 0) {
-						// triangle window
-						int32_t vol = grains[i].counter <= (grains[i].length >> 1)
-						                  ? grains[i].counter * grains[i].volScale
-						                  : grains[i].volScaleMax
-						                        - (grains[i].counter - (grains[i].length >> 1)) * grains[i].volScale;
-						int32_t delta = grains[i].counter * (grains[i].rev == 1 ? -1 : 1);
-						if (grains[i].pitch != 1024) {
-							delta = ((delta * grains[i].pitch) >> 10);
-						}
-						int32_t pos =
-						    (grains[i].startPoint + delta + kModFXGrainBufferSize) & kModFXGrainBufferIndexMask;
+					int32_t grains_l = 0;
+					int32_t grains_r = 0;
+					for (int32_t i = 0; i < 8; i++) {
+						if (grains[i].length > 0) {
+							// triangle window
+							int32_t vol = grains[i].counter <= (grains[i].length >> 1)
+							                  ? grains[i].counter * grains[i].volScale
+							                  : grains[i].volScaleMax
+							                        - (grains[i].counter - (grains[i].length >> 1))
+							                              * grains[i].volScale;
+							int32_t delta = grains[i].counter * (grains[i].rev == 1 ? -1 : 1);
+							if (grains[i].pitch != 1024) {
+								delta = ((delta * grains[i].pitch) >> 10);
+							}
+							int32_t pos =
+							    (grains[i].startPoint + delta + kModFXGrainBufferSize) & kModFXGrainBufferIndexMask;
 
-						grains_l = multiply_accumulate_32x32_rshift32_rounded(
-						    grains_l, multiply_32x32_rshift32(modFXGrainBuffer[pos].l, vol) << 0, grains[i].panVolL);
-						grains_r = multiply_accumulate_32x32_rshift32_rounded(
-						    grains_r, multiply_32x32_rshift32(modFXGrainBuffer[pos].r, vol) << 0, grains[i].panVolR);
+							grains_l = multiply_accumulate_32x32_rshift32_rounded(
+							    grains_l, multiply_32x32_rshift32(modFXGrainBuffer[pos].l, vol) << 0,
+							    grains[i].panVolL);
+							grains_r = multiply_accumulate_32x32_rshift32_rounded(
+							    grains_r, multiply_32x32_rshift32(modFXGrainBuffer[pos].r, vol) << 0,
+							    grains[i].panVolR);
 
-						grains[i].counter++;
-						if (grains[i].counter >= grains[i].length) {
-							grains[i].length = 0;
+							grains[i].counter++;
+							if (grains[i].counter >= grains[i].length) {
+								grains[i].length = 0;
+							}
 						}
 					}
-				}
 
-				grains_l <<= 3;
-				grains_r <<= 3;
-				// Feedback (Below grainFeedbackVol means "grainVol >> 4")
-				modFXGrainBuffer[writeIndex].l =
-				    multiply_accumulate_32x32_rshift32_rounded(currentSample->l, grains_l, grainFeedbackVol);
-				modFXGrainBuffer[writeIndex].r =
-				    multiply_accumulate_32x32_rshift32_rounded(currentSample->r, grains_r, grainFeedbackVol);
-				// WET and DRY Vol
-				currentSample->l = add_saturation(multiply_32x32_rshift32(currentSample->l, grainDryVol) << 1,
-				                                  multiply_32x32_rshift32(grains_l, grainVol) << 1);
-				currentSample->r = add_saturation(multiply_32x32_rshift32(currentSample->r, grainDryVol) << 1,
-				                                  multiply_32x32_rshift32(grains_r, grainVol) << 1);
-				modFXGrainBufferWriteIndex++;
+					grains_l <<= 3;
+					grains_r <<= 3;
+					// Feedback (Below grainFeedbackVol means "grainVol >> 4")
+					modFXGrainBuffer[writeIndex].l =
+					    multiply_accumulate_32x32_rshift32_rounded(currentSample->l, grains_l, grainFeedbackVol);
+					modFXGrainBuffer[writeIndex].r =
+					    multiply_accumulate_32x32_rshift32_rounded(currentSample->r, grains_r, grainFeedbackVol);
+					// WET and DRY Vol
+					currentSample->l = add_saturation(multiply_32x32_rshift32(currentSample->l, grainDryVol) << 1,
+					                                  multiply_32x32_rshift32(grains_l, grainVol) << 1);
+					currentSample->r = add_saturation(multiply_32x32_rshift32(currentSample->r, grainDryVol) << 1,
+					                                  multiply_32x32_rshift32(grains_r, grainVol) << 1);
+					modFXGrainBufferWriteIndex++;
+				} while (++currentSample != bufferEnd);
 			}
-			else {
+			AudioEngine::logAction("grain end");
+		}
+		else if (modFXBuffer) {
+			bool isChorusStereo = (modFXType == ModFXType::CHORUS_STEREO);
+			bool isFlanger = (modFXType == ModFXType::FLANGER);
+			do {
+				int32_t lfoOutput = modFXLFO.render(1, modFXLFOWaveType, modFXRate);
 
 				int32_t delayTime = multiply_32x32_rshift32(lfoOutput, thisModFXDelayDepth) + modFXDelayOffset;
 
@@ -470,7 +493,7 @@ void ModControllableAudio::processFX(StereoSample* buffer, int32_t numSamples, M
 				    multiply_32x32_rshift32_rounded(modFXBuffer[(sample1Pos - 1) & kModFXBufferIndexMask].l, strength2);
 				int32_t modFXOutputL = scaledValue1L + scaledValue2L;
 
-				if (modFXType == ModFXType::CHORUS_STEREO) {
+				if (isChorusStereo) {
 					delayTime = multiply_32x32_rshift32(lfoOutput, -thisModFXDelayDepth) + modFXDelayOffset;
 					strength2 = (delayTime & 65535) << 15;
 					strength1 = (65535 << 15) - strength2;
@@ -483,7 +506,7 @@ void ModControllableAudio::processFX(StereoSample* buffer, int32_t numSamples, M
 				    multiply_32x32_rshift32_rounded(modFXBuffer[(sample1Pos - 1) & kModFXBufferIndexMask].r, strength2);
 				int32_t modFXOutputR = scaledValue1R + scaledValue2R;
 
-				if (modFXType == ModFXType::FLANGER) {
+				if (isFlanger) {
 					modFXOutputL = multiply_32x32_rshift32_rounded(modFXOutputL, feedback) << 2;
 					modFXBuffer[modFXBufferWriteIndex].l = modFXOutputL + currentSample->l; // Feedback
 					modFXOutputR = multiply_32x32_rshift32_rounded(modFXOutputR, feedback) << 2;
@@ -500,10 +523,7 @@ void ModControllableAudio::processFX(StereoSample* buffer, int32_t numSamples, M
 				currentSample->l += modFXOutputL;
 				currentSample->r += modFXOutputR;
 				modFXBufferWriteIndex = (modFXBufferWriteIndex + 1) & kModFXBufferIndexMask;
-			}
-		} while (++currentSample != bufferEnd);
-		if (modFXType == ModFXType::GRAIN) {
-			AudioEngine::logAction("grain end");
+			} while (++currentSample != bufferEnd);
 		}
 	}
 

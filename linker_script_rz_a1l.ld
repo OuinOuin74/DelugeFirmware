@@ -84,10 +84,10 @@ MEMORY
 
 PROGRAM_STACK_SIZE    = 0x8000; 	/* Application stack                  */
 IRQ_STACK_SIZE	      = 0x2000;     /* IRQ mode stack                     */
-FIQ_STACK_SIZE	      = 0x2000;     /* FRQ mode stack                     */
-SVC_STACK_SIZE	      = 0x2000;     /* SVC mode stack                     */
-ABT_STACK_SIZE	      = 0x2000;     /* ABT mode stack                     */
-TTB_SIZE              = 0x8000;     /* Level-1 Translation Table for MMU  */
+FIQ_STACK_SIZE	      = 0x0400;     /* FIQ mode stack (switches to SYS)   */
+SVC_STACK_SIZE	      = 0x0400;     /* SVC mode stack (reset only)        */
+ABT_STACK_SIZE	      = 0x0400;     /* ABT mode stack (infinite loop)     */
+TTB_SIZE              = 0x4000;     /* Level-1 Translation Table (16KB)   */
 
 INTERNAL_RAM_START = 0x20020000;
 INTERNAL_RAM_END = 0x20300000;
@@ -302,7 +302,7 @@ SECTIONS
 	/* Reset location counter to RAM012L. Warning: Changing relocation sections before that will require change here */
 	. = ADDR(.heap) + SIZEOF(.sdram_text) + SIZEOF(.sdram_data);
 	. = ALIGN(4);
-    . = ALIGN(0xFFFF);
+    . = ALIGN(0x1000);
 	/* Definition of code_end declared in start.S and referenced in bootloader with DEF_USER_CODE_END */
 	/* end is also used by glibc as start of heap and might be reinitialized */
 	/* For more information see: rdimon's libgloss/arm/syscall.c @ _sbrk */

@@ -30,6 +30,10 @@
 #include "util/functions.h"
 #include <new>
 
+extern "C" {
+#include "RZA1/system/iodefine.h"
+}
+
 namespace deluge::hid::encoders {
 
 std::array<Encoder, util::to_underlying(EncoderName::MAX_ENCODER)> encoders = {};
@@ -46,6 +50,11 @@ Encoder& getEncoder(EncoderName which) {
 	return encoders[util::to_underlying(which)];
 }
 
+constexpr uint16_t kAllEncoderPort1Mask = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6)
+                                          | (1u << 7) | (1u << 8) | (1u << 10) | (1u << 11) | (1u << 12) | (1u << 15);
+uint16_t lastEncoderPort1State = 0;
+bool encoderPort1Initialized = false;
+
 void init() {
 	getEncoder(EncoderName::SCROLL_X).setPins(1, 11, 1, 12);
 	getEncoder(EncoderName::TEMPO).setPins(1, 7, 1, 6);
@@ -56,11 +65,18 @@ void init() {
 
 	getEncoder(EncoderName::MOD_0).setNonDetentMode();
 	getEncoder(EncoderName::MOD_1).setNonDetentMode();
+	encoderPort1Initialized = false;
 }
 
 void readEncoders() {
+	uint16_t port1 = GPIO.PPR1 & kAllEncoderPort1Mask;
+	if (encoderPort1Initialized && port1 == lastEncoderPort1State) {
+		return;
+	}
+	lastEncoderPort1State = port1;
+	encoderPort1Initialized = true;
 	for (auto& encoder : encoders) {
-		encoder.read();
+		encoder.readFromPortState(port1);
 	}
 }
 

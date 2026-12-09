@@ -140,7 +140,7 @@ public:
 
 	// vu meter rendering
 	bool displayVUMeter;
-	bool potentiallyRenderVUMeter(RGB image[][kDisplayWidth + kSideBarWidth]);
+	bool potentiallyRenderVUMeter(RGB image[][kDisplayWidth + kSideBarWidth], bool* didChange = nullptr);
 
 	void getParameterNameFromModEncoder(int32_t whichModEncoder, char* parameterName);
 

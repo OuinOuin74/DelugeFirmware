@@ -76,6 +76,9 @@ void dft_r2c(ne10_fft_cpx_int32_t* __restrict__ out, int32_t const* __restrict__
 
 	// For each input value...
 	for (uint32_t i = 0; i <= (N >> 1); i++) {
+		if ((i & 7) == 0 && i != 0) {
+			AudioEngine::routine();
+		}
 		int32_t sReal = 0;
 		int32_t sIm = 0;
 
@@ -579,6 +582,7 @@ gotError5:
 		AudioEngine::routineWithClusterLoading();
 		AudioEngine::logAction("scanning freq data");
 
+#if SHOULD_DISCARD_WAVETABLE_DATA_WITH_INSUFFICIENT_HF_CONTENT
 		int32_t biggestValue = 0;
 		int32_t biggestValueIndex;
 		int32_t highestSignificantHarmonicIndex = 0;
@@ -599,13 +603,14 @@ gotError5:
 				highestSignificantHarmonicIndex = i;
 			}
 		}
+#endif
 
 		WaveTableBand* band = initialBand;
 		int32_t b = 0;
 
 		// If there's no harmonic content high-enough frequency to warrant this band existing...
-		if (SHOULD_DISCARD_WAVETABLE_DATA_WITH_INSUFFICIENT_HF_CONTENT
-		    && highestSignificantHarmonicIndex <= (rawFileCycleSize >> (1 + NUM_OCTAVES_BETWEEN_WAVETABLE_BANDS))) {
+#if SHOULD_DISCARD_WAVETABLE_DATA_WITH_INSUFFICIENT_HF_CONTENT
+		if (highestSignificantHarmonicIndex <= (rawFileCycleSize >> (1 + NUM_OCTAVES_BETWEEN_WAVETABLE_BANDS))) {
 
 			// If haven't "started" this band yet, update record to show it starts from this cycle - which it might
 			// because the next cycle might be needed, and we have a rule that we start one cycle early.
@@ -615,7 +620,9 @@ gotError5:
 		}
 
 		// Or if there *is* enough high-freq content, take note that it's all still happening.
-		else {
+		else
+#endif
+		{
 			startedBandsYet |= 1;
 			band->toCycleNumber = std::min(cycleIndex + 2, numCycles);
 		}
@@ -635,6 +642,7 @@ gotError5:
 			{
 				band = (WaveTableBand*)bands.getElementAddress(b);
 
+#if SHOULD_DISCARD_WAVETABLE_DATA_WITH_INSUFFICIENT_HF_CONTENT
 				// If we've already chopped off the previous highest significant harmonic, search for a new one.
 				if (highestSignificantHarmonicIndex > (band->cycleSizeNoDuplicates >> 1)) {
 					highestSignificantHarmonicIndex = 0;
@@ -654,9 +662,8 @@ gotError5:
 				}
 
 				// If there's no harmonic content high-enough frequency to warrant this band existing...
-				if (SHOULD_DISCARD_WAVETABLE_DATA_WITH_INSUFFICIENT_HF_CONTENT
-				    && highestSignificantHarmonicIndex
-				           <= (band->cycleSizeNoDuplicates >> (1 + NUM_OCTAVES_BETWEEN_WAVETABLE_BANDS))) {
+				if (highestSignificantHarmonicIndex
+				    <= (band->cycleSizeNoDuplicates >> (1 + NUM_OCTAVES_BETWEEN_WAVETABLE_BANDS))) {
 
 					// If haven't "started" this band yet, update record to show it starts from this cycle - which it
 					// might because the next cycle might be needed, and we have a rule that we start one cycle early.
@@ -666,7 +673,9 @@ gotError5:
 				}
 
 				// Or if there *is* enough high-freq content...
-				else {
+				else
+#endif
+				{
 					startedBandsYet |= (1 << b);
 					band->toCycleNumber = std::min(cycleIndex + 2, numCycles);
 				}

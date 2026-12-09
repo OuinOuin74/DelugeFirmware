@@ -1664,16 +1664,19 @@ void View::displayAutomation() {
 /// if you've toggled showing the VU meter, and the mod encoders are controllable (e.g. affect entire on)
 /// and the current mod button selected is the volume/pan button
 /// render VU meter on the grid
-bool View::potentiallyRenderVUMeter(RGB image[][kDisplayWidth + kSideBarWidth]) {
+bool View::potentiallyRenderVUMeter(RGB image[][kDisplayWidth + kSideBarWidth], bool* didChange) {
+	if (didChange) {
+		*didChange = false;
+	}
 	// if VU meter is toggled on and
 	// 1) mod controllable is active and we've selected the level / pan mod knob button
 	// or
 	// 2) we've pressed a clip while vu meter was active
 	// then let's continue to render VU meter
-	if (displayVUMeter
-	    && ((activeModControllableModelStack.modControllable
-	         && *activeModControllableModelStack.modControllable->getModKnobMode() == 0)
-	        || (isClipContext() && renderedVUMeter))) {
+	uint8_t* modKnobMode = activeModControllableModelStack.modControllable
+	                           ? activeModControllableModelStack.modControllable->getModKnobMode()
+	                           : nullptr;
+	if (displayVUMeter && ((modKnobMode && *modKnobMode == 0) || (isClipContext() && renderedVUMeter))) {
 		PadLEDs::renderingLock = true;
 
 		// get max Y display that would be rendered based on AudioEngine::approxRMSLevel
@@ -1708,6 +1711,9 @@ bool View::potentiallyRenderVUMeter(RGB image[][kDisplayWidth + kSideBarWidth]) 
 			// save the VU meter rendering status so that grid can be refreshed later if required
 			// (e.g. if you switch mod buttons or turn off affect entire)
 			renderedVUMeter = true;
+			if (didChange) {
+				*didChange = true;
+			}
 		}
 
 		PadLEDs::renderingLock = false;

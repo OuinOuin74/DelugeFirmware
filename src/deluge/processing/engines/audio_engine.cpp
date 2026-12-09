@@ -671,7 +671,7 @@ startAgain:
 	memset(&renderingBuffer, 0, numSamples * sizeof(StereoSample));
 
 	static std::array<int32_t, SSI_TX_BUFFER_NUM_SAMPLES> reverbBuffer __attribute__((aligned(CACHE_LINE_SIZE)));
-	reverbBuffer.fill(0);
+	memset(reverbBuffer.data(), 0, numSamples * sizeof(int32_t));
 
 #ifdef REPORT_CPU_USAGE
 	uint16_t startTime = MTU2.TCNT_0;

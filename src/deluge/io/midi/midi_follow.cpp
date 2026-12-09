@@ -105,6 +105,35 @@ void MidiFollow::initMapping(int32_t mapping[kDisplayWidth][kDisplayHeight]) {
 			mapping[xDisplay][yDisplay] = defaultParamToCCMapping[xDisplay][yDisplay];
 		}
 	}
+	if (mapping == paramToCC) {
+		rebuildCCLookupTables();
+	}
+}
+
+void MidiFollow::rebuildCCLookupTables() {
+	for (int32_t cc = 0; cc <= kMaxMIDIValue; cc++) {
+		ccLookupHead[cc] = kNoMappedCell;
+	}
+	numMappedCells = 0;
+	// Iterate in reverse so linked-list head order matches forward (xDisplay, yDisplay) traversal
+	for (int32_t xDisplay = kDisplayWidth - 1; xDisplay >= 0; xDisplay--) {
+		for (int32_t yDisplay = kDisplayHeight - 1; yDisplay >= 0; yDisplay--) {
+			uint8_t cell = static_cast<uint8_t>((xDisplay << 3) | yDisplay);
+			ccLookupNext[cell] = kNoMappedCell;
+			int32_t cc = paramToCC[xDisplay][yDisplay];
+			if (cc >= 0 && cc <= kMaxMIDIValue) {
+				ccLookupNext[cell] = ccLookupHead[cc];
+				ccLookupHead[cc] = cell;
+			}
+		}
+	}
+	for (int32_t xDisplay = 0; xDisplay < kDisplayWidth; xDisplay++) {
+		for (int32_t yDisplay = 0; yDisplay < kDisplayHeight; yDisplay++) {
+			if (paramToCC[xDisplay][yDisplay] != MIDI_CC_NONE) {
+				mappedCells[numMappedCells++] = static_cast<uint8_t>((xDisplay << 3) | yDisplay);
+			}
+		}
+	}
 }
 
 /// checks to see if there is an active clip for the current context
@@ -519,66 +548,66 @@ void MidiFollow::midiCCReceived(MIDIDevice* fromDevice, uint8_t channel, uint8_t
 /// to determine if the cc intends to control a song level or clip level parameter
 void MidiFollow::handleReceivedCC(ModelStackWithTimelineCounter& modelStackWithTimelineCounter, Clip* clip,
                                   int32_t ccNumber, int32_t value) {
+	if (ccNumber < 0 || ccNumber > kMaxMIDIValue) {
+		return;
+	}
 
-	// loop through the grid to see if any parameters have been learned to the ccNumber received
-	for (int32_t xDisplay = 0; xDisplay < kDisplayWidth; xDisplay++) {
-		for (int32_t yDisplay = 0; yDisplay < kDisplayHeight; yDisplay++) {
-			if (paramToCC[xDisplay][yDisplay] == ccNumber) {
-				// obtain the model stack for the parameter the ccNumber received is learned to
-				ModelStackWithAutoParam* modelStackWithParam =
-				    getModelStackWithParam(&modelStackWithTimelineCounter, clip, xDisplay, yDisplay, ccNumber,
-				                           midiEngine.midiFollowDisplayParam);
-				// check if model stack is valid
-				if (modelStackWithParam && modelStackWithParam->autoParam) {
-					// get current value
-					int32_t oldValue =
-					    modelStackWithParam->autoParam->getValuePossiblyAtPos(view.modPos, modelStackWithParam);
+	// O(1) lookup of parameters mapped to this CC
+	for (uint8_t cell = ccLookupHead[ccNumber]; cell != kNoMappedCell; cell = ccLookupNext[cell]) {
+		int32_t xDisplay = cell >> 3;
+		int32_t yDisplay = cell & 7;
+		// obtain the model stack for the parameter the ccNumber received is learned to
+		ModelStackWithAutoParam* modelStackWithParam =
+		    getModelStackWithParam(&modelStackWithTimelineCounter, clip, xDisplay, yDisplay, ccNumber,
+		                           midiEngine.midiFollowDisplayParam);
+		// check if model stack is valid
+		if (modelStackWithParam && modelStackWithParam->autoParam) {
+			// get current value
+			int32_t oldValue = modelStackWithParam->autoParam->getValuePossiblyAtPos(view.modPos, modelStackWithParam);
 
-					// convert current value to knobPos to compare to cc value being received
-					int32_t knobPos =
-					    modelStackWithParam->paramCollection->paramValueToKnobPos(oldValue, modelStackWithParam);
+			// convert current value to knobPos to compare to cc value being received
+			int32_t knobPos =
+			    modelStackWithParam->paramCollection->paramValueToKnobPos(oldValue, modelStackWithParam);
 
-					// calculate new knob position based on value received and deluge current value
-					int32_t newKnobPos = MidiTakeover::calculateKnobPos(knobPos, value, nullptr, true, ccNumber);
-					// is the cc being received for the same value as the current knob pos? If so, do nothing
-					if (newKnobPos != knobPos) {
-						// Convert the New Knob Position to a Parameter Value
-						int32_t newValue =
-						    modelStackWithParam->paramCollection->knobPosToParamValue(newKnobPos, modelStackWithParam);
+			// calculate new knob position based on value received and deluge current value
+			int32_t newKnobPos = MidiTakeover::calculateKnobPos(knobPos, value, nullptr, true, ccNumber);
+			// is the cc being received for the same value as the current knob pos? If so, do nothing
+			if (newKnobPos != knobPos) {
+				// Convert the New Knob Position to a Parameter Value
+				int32_t newValue =
+				    modelStackWithParam->paramCollection->knobPosToParamValue(newKnobPos, modelStackWithParam);
 
-						// Set the new Parameter Value for the MIDI Learned Parameter
-						modelStackWithParam->autoParam->setValuePossiblyForRegion(newValue, modelStackWithParam,
-						                                                          view.modPos, view.modLength);
+				// Set the new Parameter Value for the MIDI Learned Parameter
+				modelStackWithParam->autoParam->setValuePossiblyForRegion(newValue, modelStackWithParam, view.modPos,
+				                                                          view.modLength);
 
-						// check if you're currently editing the same learned param in automation view or
-						// performance view if so, you will need to refresh the automation editor grid or the
-						// performance view
-						bool editingParamInAutomationOrPerformanceView = false;
-						RootUI* rootUI = getRootUI();
-						if (rootUI == &automationView || rootUI == &performanceSessionView) {
-							int32_t id = modelStackWithParam->paramId;
-							params::Kind kind = modelStackWithParam->paramCollection->getParamKind();
+				// check if you're currently editing the same learned param in automation view or
+				// performance view if so, you will need to refresh the automation editor grid or the
+				// performance view
+				bool editingParamInAutomationOrPerformanceView = false;
+				RootUI* rootUI = getRootUI();
+				if (rootUI == &automationView || rootUI == &performanceSessionView) {
+					int32_t id = modelStackWithParam->paramId;
+					params::Kind kind = modelStackWithParam->paramCollection->getParamKind();
 
-							if (rootUI == &automationView) {
-								// pass the current clip because you want to check that you're editing the param
-								// for the same clip active in automation view
-								editingParamInAutomationOrPerformanceView =
-								    automationView.possiblyRefreshAutomationEditorGrid(clip, kind, id);
-							}
-							else {
-								editingParamInAutomationOrPerformanceView =
-								    performanceSessionView.possiblyRefreshPerformanceViewDisplay(kind, id, newKnobPos);
-							}
-						}
-
-						// check if you should display name of the parameter that was changed and the value that
-						// has been set if you're in the automation view editor or performance view non-editing
-						// mode don't display popup if you're currently editing the same param
-						if (midiEngine.midiFollowDisplayParam && !editingParamInAutomationOrPerformanceView) {
-							params::Kind kind = modelStackWithParam->paramCollection->getParamKind();
-							view.displayModEncoderValuePopup(kind, modelStackWithParam->paramId, newKnobPos);
-						}
+					if (rootUI == &automationView) {
+						// pass the current clip because you want to check that you're editing the param
+						// for the same clip active in automation view
+						editingParamInAutomationOrPerformanceView =
+						    automationView.possiblyRefreshAutomationEditorGrid(clip, kind, id);
 					}
+					else {
+						editingParamInAutomationOrPerformanceView =
+						    performanceSessionView.possiblyRefreshPerformanceViewDisplay(kind, id, newKnobPos);
+					}
+				}
+
+				// check if you should display name of the parameter that was changed and the value that
+				// has been set if you're in the automation view editor or performance view non-editing
+				// mode don't display popup if you're currently editing the same param
+				if (midiEngine.midiFollowDisplayParam && !editingParamInAutomationOrPerformanceView) {
+					params::Kind kind = modelStackWithParam->paramCollection->getParamKind();
+					view.displayModEncoderValuePopup(kind, modelStackWithParam->paramId, newKnobPos);
 				}
 			}
 		}
@@ -610,29 +639,28 @@ void MidiFollow::sendCCWithoutModelStackForMidiFollowFeedback(int32_t channel, b
 
 	// check that model stack is valid
 	if (modelStackWithTimelineCounter) {
-		// loop through the grid to see if any parameters have been learned
-		for (int32_t xDisplay = 0; xDisplay < kDisplayWidth; xDisplay++) {
-			for (int32_t yDisplay = 0; yDisplay < kDisplayHeight; yDisplay++) {
-				if (paramToCC[xDisplay][yDisplay] != MIDI_CC_NONE) {
-					// obtain the model stack for the parameter that has been learned
-					ModelStackWithAutoParam* modelStackWithParam = getModelStackWithParam(
-					    modelStackWithTimelineCounter, clip, xDisplay, yDisplay, MIDI_CC_NONE, false);
-					// check that model stack is valid
-					if (modelStackWithParam && modelStackWithParam->autoParam) {
-						if (!isAutomation || (isAutomation && modelStackWithParam->autoParam->isAutomated())) {
-							// obtain current value of the learned parameter
-							int32_t currentValue =
-							    modelStackWithParam->autoParam->getValuePossiblyAtPos(view.modPos, modelStackWithParam);
+		// iterate only over learned parameters
+		for (uint8_t idx = 0; idx < numMappedCells; idx++) {
+			uint8_t cell = mappedCells[idx];
+			int32_t xDisplay = cell >> 3;
+			int32_t yDisplay = cell & 7;
+			// obtain the model stack for the parameter that has been learned
+			ModelStackWithAutoParam* modelStackWithParam =
+			    getModelStackWithParam(modelStackWithTimelineCounter, clip, xDisplay, yDisplay, MIDI_CC_NONE, false);
+			// check that model stack is valid
+			if (modelStackWithParam && modelStackWithParam->autoParam) {
+				if (!isAutomation || (isAutomation && modelStackWithParam->autoParam->isAutomated())) {
+					// obtain current value of the learned parameter
+					int32_t currentValue =
+					    modelStackWithParam->autoParam->getValuePossiblyAtPos(view.modPos, modelStackWithParam);
 
-							// convert current value to a knob position
-							int32_t knobPos = modelStackWithParam->paramCollection->paramValueToKnobPos(
-							    currentValue, modelStackWithParam);
+					// convert current value to a knob position
+					int32_t knobPos =
+					    modelStackWithParam->paramCollection->paramValueToKnobPos(currentValue, modelStackWithParam);
 
-							// send midi feedback to the ccNumber learned to the param with the current knob
-							// position
-							sendCCForMidiFollowFeedback(channel, paramToCC[xDisplay][yDisplay], knobPos);
-						}
-					}
+					// send midi feedback to the ccNumber learned to the param with the current knob
+					// position
+					sendCCForMidiFollowFeedback(channel, paramToCC[xDisplay][yDisplay], knobPos);
 				}
 			}
 		}
@@ -879,4 +907,5 @@ void MidiFollow::readDefaultMappingsFromFile() {
 		// exit out of this tag so you can check the next tag
 		storageManager.exitTag();
 	}
+	rebuildCCLookupTables();
 }

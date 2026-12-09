@@ -32,6 +32,15 @@ public:
 		}
 	}
 
+	inline bool containsInterpolation() {
+		if constexpr (kMaxNumUnsignedIntegerstoRepAllParams > 2) {
+			return (whichParamsAreInterpolating[0] | whichParamsAreInterpolating[1] | whichParamsAreInterpolating[2]);
+		}
+		else {
+			return (whichParamsAreInterpolating[0] | whichParamsAreInterpolating[1]);
+		}
+	}
+
 	inline void resetInterpolationRecord(int32_t topUintToRepParams) {
 		for (int32_t i = topUintToRepParams; i >= 0; i--) {
 			whichParamsAreInterpolating[i] = 0;

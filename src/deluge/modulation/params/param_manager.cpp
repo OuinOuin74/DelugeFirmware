@@ -546,9 +546,11 @@ void ParamManagerForTimeline::tickSamples(int32_t numSamples, ModelStackWithThre
 
 	ParamCollectionSummary* summary = summaries;
 	do {
-		ModelStackWithParamCollection* modelStackWithParamCollection =
-		    modelStack->addParamCollection(summary->paramCollection, summary);
-		summary->paramCollection->tickSamples(numSamples, modelStackWithParamCollection);
+		if (summary->containsInterpolation()) {
+			ModelStackWithParamCollection* modelStackWithParamCollection =
+			    modelStack->addParamCollection(summary->paramCollection, summary);
+			summary->paramCollection->tickSamples(numSamples, modelStackWithParamCollection);
+		}
 		summary++;
 	} while (summary->paramCollection);
 }

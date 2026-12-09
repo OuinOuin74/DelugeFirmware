@@ -32,6 +32,10 @@ public:
 	Encoder&& operator=(Encoder&& other) = delete;
 
 	void read();
+	void readValues(bool pinANewVal, bool pinBNewVal);
+	void readFromPortState(uint16_t portState) {
+		readValues((portState >> pinA) & 1u, (portState >> pinB) & 1u);
+	}
 	void setPins(uint8_t pinA1New, uint8_t pinA2New, uint8_t pinB1New, uint8_t pinB2New);
 	void setNonDetentMode();
 	void interrupt(int32_t which);
