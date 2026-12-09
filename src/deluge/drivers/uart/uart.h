@@ -36,11 +36,11 @@
 #endif
 
 struct UartItem { // Exactly 8 bytes, so can align nicely to cache line
-	uint16_t txBufferWritePos;
-	uint16_t txBufferReadPos;
-	uint16_t txBufferReadPosAfterTransfer;
-	uint8_t txSending;
-	uint8_t shouldDoConsecutiveTransferAfter; // Applies to MIDI only - for PIC, always tries to do this
+	volatile uint16_t txBufferWritePos;
+	volatile uint16_t txBufferReadPos;
+	volatile uint16_t txBufferReadPosAfterTransfer;
+	volatile uint8_t txSending;
+	volatile uint8_t shouldDoConsecutiveTransferAfter; // Applies to MIDI only - for PIC, always tries to do this
 };
 
 extern struct UartItem uartItems[];

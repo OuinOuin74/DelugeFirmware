@@ -283,12 +283,12 @@ int sddev_read_data(int sd_port, unsigned char *buff,unsigned long reg_addr,long
 {
     long i;
     long cnt;
-    unsigned long *reg;
+    volatile unsigned long *reg;
     unsigned long *ptr_l;
     unsigned char *ptr_c;
     unsigned long tmp;
 
-    reg = (unsigned long *)(reg_addr);
+    reg = (volatile unsigned long *)(reg_addr);
 
     cnt = (num / 4);
     if (((unsigned long)buff & 0x3) != 0)
@@ -350,7 +350,7 @@ int sddev_read_data(int sd_port, unsigned char *buff,unsigned long reg_addr,long
 int sddev_write_data(int sd_port, unsigned char *buff,unsigned long reg_addr,long num)
 {
     long i;
-    unsigned long *reg = (unsigned long *)(reg_addr);
+    volatile unsigned long *reg = (volatile unsigned long *)(reg_addr);
     unsigned long *ptr = (unsigned long *)buff;
     unsigned long tmp;
 
@@ -878,15 +878,12 @@ static int sddev_init_dma_0(unsigned long buff,unsigned long reg,long cnt,int di
 
     trans_info.count     = (uint32_t)cnt;
     #ifdef SDCFG_TRANS_DMA_64
-    if ( (cnt % 64) != 0 )
+    /* Only select 64-byte burst DMA when count is a multiple of 64 AND reg targets SD_CMD (64-byte aligned, not SD_BUF0).
+     * Never fall back to 32-bit transfers based on buff alignment because SDHI has EXT_SWAP=0x0100 and reg=SD_CMD. */
+    if ( (cnt % 64) != 0 || (reg & 0x0000003fu) != 0 )
     {
         trans_info.src_size  = DMAC_TRANS_SIZE_32;
         trans_info.dst_size  = DMAC_TRANS_SIZE_32;
-        if ( reg & 0x0000003f )
-        {
-            trans_info.src_size  = DMAC_TRANS_SIZE_32;
-            trans_info.dst_size  = DMAC_TRANS_SIZE_32;
-        }
     }
     else
     {
@@ -954,15 +951,12 @@ static int sddev_init_dma_1(unsigned long buff,unsigned long reg,long cnt,int di
 
     trans_info.count     = (uint32_t)cnt;
     #ifdef SDCFG_TRANS_DMA_64
-    if ( (cnt % 64) != 0 )
+    /* Only select 64-byte burst DMA when count is a multiple of 64 AND reg targets SD_CMD (64-byte aligned, not SD_BUF0).
+     * Never fall back to 32-bit transfers based on buff alignment because SDHI has EXT_SWAP=0x0100 and reg=SD_CMD. */
+    if ( (cnt % 64) != 0 || (reg & 0x0000003fu) != 0 )
     {
         trans_info.src_size  = DMAC_TRANS_SIZE_32;
         trans_info.dst_size  = DMAC_TRANS_SIZE_32;
-        if ( reg & 0x0000003f )
-        {
-            trans_info.src_size  = DMAC_TRANS_SIZE_32;
-            trans_info.dst_size  = DMAC_TRANS_SIZE_32;
-        }
     }
     else
     {
@@ -1221,13 +1215,21 @@ static int sddev_disable_dma_1(void)
 * Return Value : success : SD_OK
 *              : fail    : SD_ERR
 ******************************************************************************/
+static uint32_t g_sdhi_irq_nest = 0;
+static uint32_t g_sdhi_cpsr_backup = 0;
+
 int sddev_loc_cpu(int sd_port)
 {
-#if 0
-    R_INTC_GetMaskLevel(&g_sdhi_priority_backup);
-    R_INTC_SetMaskLevel(0);
-#endif
-
+    uint32_t cpsr;
+    __asm__ volatile("mrs %0, cpsr\n\t"
+                     "cpsid i\n\t"
+                     : "=r"(cpsr)
+                     :
+                     : "memory");
+    if (g_sdhi_irq_nest == 0) {
+        g_sdhi_cpsr_backup = cpsr;
+    }
+    g_sdhi_irq_nest++;
     return SD_OK;
 }
 
@@ -1240,9 +1242,12 @@ int sddev_loc_cpu(int sd_port)
 ******************************************************************************/
 int sddev_unl_cpu(int sd_port)
 {
-#if 0
-    R_INTC_SetMaskLevel(g_sdhi_priority_backup);
-#endif
+    if (g_sdhi_irq_nest > 0) {
+        g_sdhi_irq_nest--;
+        if (g_sdhi_irq_nest == 0) {
+            __asm__ volatile("msr cpsr_c, %0\n\t" : : "r"(g_sdhi_cpsr_backup) : "memory");
+        }
+    }
     return SD_OK;
 }
 

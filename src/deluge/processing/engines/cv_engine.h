@@ -47,7 +47,7 @@ public:
 class GateChannel {
 public:
 	GateChannel() { on = false; }
-	bool on; // Means either on now, or "awaiting" switch-on
+	volatile bool on; // Means either on now, or "awaiting" switch-on
 	GateType mode;
 	uint32_t timeLastSwitchedOff;
 };
@@ -83,9 +83,9 @@ public:
 	bool clockState;
 
 	// Note: I'm not sure we actually need these things separate?
-	bool gateOutputPending;
-	bool asapGateOutputPending;
-	bool clockOutputPending;
+	volatile bool gateOutputPending;
+	volatile bool asapGateOutputPending;
+	volatile bool clockOutputPending;
 
 	// When one or more note-on is pending, this is the latest time that one of them last switched off.
 	// But it seems I only use this very coarsely - more to see if we're still in the same audio frame than to measure

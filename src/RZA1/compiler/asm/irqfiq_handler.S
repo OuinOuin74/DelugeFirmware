@@ -115,8 +115,17 @@ fiq_handler:
     AND        r1, r1, #4
     SUB        sp, sp, r1
     PUSH    {r1, lr}
-    BL    fiq_handler_interrupt
-    POP        {r1, lr}
+    /* Save caller-saved VFP/NEON context (AAPCS VFPv3-D32: FPSCR, d0-d7, d16-d31) */
+    VMRS    r2, FPSCR
+    PUSH    {r2, r3}
+    VPUSH   {d0-d7}
+    VPUSH   {d16-d31}
+    BL      fiq_handler_interrupt
+    VPOP    {d16-d31}
+    VPOP    {d0-d7}
+    POP     {r2, r3}
+    VMSR    FPSCR, r2
+    POP     {r1, lr}
     ADD        sp, sp, r1
     POP        {r0}
     LDR     r2, =INTC_ICCEOIR_ADDR
@@ -156,7 +165,16 @@ icciar_read_complete:
 
     //PUSH    {r1, lr} (previous version)
     PUSH	{r0-r4, lr}  /* Call the interrupt handler.  r4 pushed to maintain alignment. */
+    /* Save caller-saved VFP/NEON context (AAPCS VFPv3-D32: FPSCR, d0-d7, d16-d31) */
+    VMRS    r2, FPSCR
+    PUSH    {r2, r3}
+    VPUSH   {d0-d7}
+    VPUSH   {d16-d31}
     BL        INTC_Handler_Interrupt
+    VPOP    {d16-d31}
+    VPOP    {d0-d7}
+    POP     {r2, r3}
+    VMSR    FPSCR, r2
     //POP        {r1, lr} (previous version)
     POP		{r0-r4, lr} 
     ADD        sp, sp, r1

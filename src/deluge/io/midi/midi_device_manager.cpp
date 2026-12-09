@@ -33,7 +33,7 @@ extern "C" {
 #include "RZA1/usb/r_usb_basic/src/driver/inc/r_usb_basic_define.h"
 #include "drivers/uart/uart.h"
 
-extern uint8_t anyUSBSendingStillHappening[];
+extern volatile uint8_t anyUSBSendingStillHappening[];
 }
 #pragma GCC diagnostic push
 // This is supported by GCC and other compilers should error (not warn), so turn off for this file
@@ -639,20 +639,22 @@ checkDevice:
 } // namespace MIDIDeviceManager
 
 void ConnectedUSBMIDIDevice::bufferMessage(uint32_t fullMessage) {
-	uint32_t queued = ringBufWriteIdx - ringBufReadIdx;
+	uint32_t writeIdx = ringBufWriteIdx;
+	uint32_t queued = writeIdx - ringBufReadIdx;
 	if (queued > 16) {
 		if (!anyUSBSendingStillHappening[0]) {
 			midiEngine.flushUSBMIDIOutput();
 		}
-		queued = ringBufWriteIdx - ringBufReadIdx;
+		queued = writeIdx - ringBufReadIdx;
 	}
-	if (queued > MIDI_SEND_BUFFER_LEN_RING) {
+	if (queued >= MIDI_SEND_BUFFER_LEN_RING) {
 		// TODO: show some error message
 		return;
 	}
 
-	sendDataRingBuf[ringBufWriteIdx & MIDI_SEND_RING_MASK] = fullMessage;
-	ringBufWriteIdx++;
+	sendDataRingBuf[writeIdx & MIDI_SEND_RING_MASK] = fullMessage;
+	__asm__ volatile("dmb" ::: "memory");
+	ringBufWriteIdx = writeIdx + 1;
 
 	anythingInUSBOutputBuffer = true;
 }
@@ -674,10 +676,12 @@ int ConnectedUSBMIDIDevice::sendBufferSpace() {
 // moves data into the smaller "dataSendingNow" buffer where
 // it is ready to be used by the hardware driver.
 bool ConnectedUSBMIDIDevice::consumeSendData() {
-	uint32_t queued = ringBufWriteIdx - ringBufReadIdx;
+	uint32_t readIdx = ringBufReadIdx;
+	uint32_t queued = ringBufWriteIdx - readIdx;
 	if (queued == 0) {
 		return false;
 	}
+	__asm__ volatile("dmb" ::: "memory");
 
 	int32_t i = 0;
 	uint32_t max_size = MIDI_SEND_BUFFER_LEN_INNER;
@@ -689,9 +693,11 @@ bool ConnectedUSBMIDIDevice::consumeSendData() {
 
 	int32_t to_send = std::min(queued, max_size);
 	for (i = 0; i < to_send; i++) {
-		memcpy(dataSendingNow + (i * 4), &sendDataRingBuf[ringBufReadIdx & MIDI_SEND_RING_MASK], 4);
-		ringBufReadIdx++;
+		memcpy(dataSendingNow + (i * 4), &sendDataRingBuf[readIdx & MIDI_SEND_RING_MASK], 4);
+		readIdx++;
 	}
+	__asm__ volatile("dmb" ::: "memory");
+	ringBufReadIdx = readIdx;
 
 	numBytesSendingNow = to_send * 4;
 	return true;
@@ -701,6 +707,8 @@ void ConnectedUSBMIDIDevice::setup() {
 	numBytesSendingNow = 0;
 	currentlyWaitingToReceive = false;
 	numBytesReceived = 0;
+	ringBufWriteIdx = 0;
+	ringBufReadIdx = 0;
 
 	// default to only a single port
 	maxPortConnected = 0;

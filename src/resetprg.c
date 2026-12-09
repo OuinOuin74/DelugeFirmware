@@ -73,6 +73,7 @@
 #endif
 
 extern int R_CACHE_L1Init(void);
+extern void v7_dma_flush_range(uintptr_t start, uintptr_t end);
 
 extern void __libc_init_array(void);
 
@@ -186,9 +187,21 @@ void resetprg(void) {
 #if !defined(NDEBUG)
 	const uint32_t SDRAM_SIZE = EXTERNAL_MEMORY_END - EXTERNAL_MEMORY_BEGIN;
 	memset((void*)EXTERNAL_MEMORY_BEGIN, 0, SDRAM_SIZE);
+#else
+	emptySection(&__sdram_bss_start, &__sdram_bss_end);
 #endif
 
 	relocateSDRAMSection(&__sdram_text_start, &__sdram_text_end);
+	if (&__sdram_text_start < &__sdram_text_end) {
+		// Ensure relocated instructions are visible to I-cache
+		v7_dma_flush_range((uintptr_t)&__sdram_text_start, (uintptr_t)&__sdram_text_end);
+		__asm__ volatile("mcr p15, 0, %0, c7, c5, 0\n\t" // ICIALLU: invalidate all I-cache
+		                 "dsb\n\t"
+		                 "isb\n\t"
+		                 :
+		                 : "r"(0)
+		                 : "memory");
+	}
 	relocateSDRAMSection(&__sdram_data_start, &__sdram_data_end);
 
 	__libc_init_array();

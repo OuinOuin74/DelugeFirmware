@@ -48,7 +48,7 @@ extern uint16_t g_usb_peri_connected;
 
 uint8_t stopSendingAfterDeviceNum[USB_NUM_USBIP];
 uint8_t usbDeviceNumBeingSentToNow[USB_NUM_USBIP];
-uint8_t anyUSBSendingStillHappening[USB_NUM_USBIP];
+volatile uint8_t anyUSBSendingStillHappening[USB_NUM_USBIP];
 
 usb_utr_t g_usb_midi_send_utr[USB_NUM_USBIP];
 usb_utr_t g_usb_midi_recv_utr[USB_NUM_USBIP][MAX_NUM_USB_MIDI_DEVICES];
@@ -295,17 +295,19 @@ int32_t MidiEngine::getPotentialNumConnectedUSBMIDIDevices(int32_t ip) {
 
 // Warning - this will sometimes (not always) be called in an ISR
 void MidiEngine::flushUSBMIDIOutput() {
-
+	uint32_t cpsr;
+	__asm__ volatile("mrs %0, cpsr\n\t"
+	                 "cpsid i\n\t"
+	                 : "=r"(cpsr)
+	                 :
+	                 : "memory");
 	if (usbLock) {
+		__asm__ volatile("msr cpsr_c, %0\n\t" : : "r"(cpsr) : "memory");
 		return;
 	}
-
-	anythingInUSBOutputBuffer = false;
-
-	// is this still relevant? anyUSBSendingStillHappening[ip] acts as the lock between routine and interrupt
-	// on the sending side. all other uses of usbLock seems to be about _receiving_. Can there be a conflict
-	// between sending and receiving as well??
 	usbLock = 1;
+	anythingInUSBOutputBuffer = false;
+	__asm__ volatile("msr cpsr_c, %0\n\t" : : "r"(cpsr) : "memory");
 
 	for (int32_t ip = 0; ip < USB_NUM_USBIP; ip++) {
 		if (anyUSBSendingStillHappening[ip]) {

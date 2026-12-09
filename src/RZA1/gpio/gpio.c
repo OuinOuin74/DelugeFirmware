@@ -54,7 +54,8 @@ void setPinAsInput(uint8_t p, uint8_t q)
 
 void setOutputState(uint8_t p, uint8_t q, uint16_t state)
 {
-    ioRegSet(&GPIO.P1, p, q, state);
+    // Use atomic Port Set/Reset register (PSRn) to avoid RMW races between main loop and ISRs
+    (&GPIO.PSR1)[p - 1] = (1uL << (q + 16)) | ((state ? 1uL : 0uL) << q);
 }
 
 uint16_t readInput(uint8_t p, uint8_t q)

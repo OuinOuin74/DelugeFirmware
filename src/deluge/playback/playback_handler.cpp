@@ -107,8 +107,8 @@ PlaybackHandler::PlaybackHandler() {
 	currentVisualCountForCountIn = 0;
 }
 
-extern "C" uint32_t triggerClockRisingEdgeTimes[];
-extern "C" uint32_t triggerClockRisingEdgesReceived;
+extern "C" volatile uint32_t triggerClockRisingEdgeTimes[];
+extern "C" volatile uint32_t triggerClockRisingEdgesReceived;
 extern "C" uint32_t triggerClockRisingEdgesProcessed;
 
 // This function will be called repeatedly, at all times, to see if it's time to do a tick, and such
@@ -124,6 +124,7 @@ void PlaybackHandler::routine() {
 
 	// Check analog clock input
 	if (triggerClockRisingEdgesProcessed != triggerClockRisingEdgesReceived) {
+		__asm__ volatile("" ::: "memory");
 		uint32_t time =
 		    triggerClockRisingEdgeTimes[triggerClockRisingEdgesProcessed & (TRIGGER_CLOCK_INPUT_NUM_TIMES_STORED - 1)];
 		triggerClockRisingEdgesProcessed++;

@@ -132,6 +132,7 @@ int sd_init(int sd_port, unsigned long base, void *workarea, int cd_port)
 	/* return to select port0 */
 	hndl = _sd_get_hndls(sd_port);
 	if(hndl == 0){
+		sddev_unl_cpu(sd_port);
 		return SD_ERR;	/* not initilized */
 	}
 

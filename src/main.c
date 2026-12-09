@@ -34,9 +34,9 @@ static void midiAndGateOutputTimerInterrupt(uint32_t int_sense) {
 	timerGoneOff();
 }
 
-uint32_t triggerClockRisingEdgeTimes[TRIGGER_CLOCK_INPUT_NUM_TIMES_STORED];
+volatile uint32_t triggerClockRisingEdgeTimes[TRIGGER_CLOCK_INPUT_NUM_TIMES_STORED];
 
-uint32_t triggerClockRisingEdgesReceived = 0;
+volatile uint32_t triggerClockRisingEdgesReceived = 0;
 uint32_t triggerClockRisingEdgesProcessed = 0;
 
 static void clearIRQInterrupt(int irqNumber) {
@@ -51,11 +51,13 @@ static void int_irq6(uint32_t sense) {
 
 	R_INTC_Disable(IRQ_INTERRUPT_0 + 6);
 
-	triggerClockRisingEdgeTimes[triggerClockRisingEdgesReceived & (TRIGGER_CLOCK_INPUT_NUM_TIMES_STORED - 1)] =
+	uint32_t received = triggerClockRisingEdgesReceived;
+	triggerClockRisingEdgeTimes[received & (TRIGGER_CLOCK_INPUT_NUM_TIMES_STORED - 1)] =
 	    DMACnNonVolatile(SSI_TX_DMA_CHANNEL).CRSA_n; // Reading this not as volatile works fine
 
+	__asm__ volatile("" ::: "memory");
 	// uartPrintln("int");
-	triggerClockRisingEdgesReceived++;
+	triggerClockRisingEdgesReceived = received + 1;
 
 	clearIRQInterrupt(6);
 

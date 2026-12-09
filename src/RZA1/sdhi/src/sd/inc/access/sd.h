@@ -421,12 +421,12 @@ typedef struct __sdhndl{				/* SD handle */
 										/*	io ready			: bit7									*/
 										/*	number of io func 	: bit6-bit4 memory present 	    : bit3 	*/
 										/*	reserved 			: bit2-bit0 							*/
-	unsigned short	int_info1;			/* SD_INFO1 status */
-	unsigned short	int_info2;			/* SD_INFO2 status */
-	unsigned short	int_info1_mask;		/* SD_INFO1_MASK status */
-	unsigned short	int_info2_mask;		/* SD_INFO2_MASK status */
-	unsigned short	int_io_info;		/* SDIO_INFO1 status */
-	unsigned short	int_io_info_mask;	/* SDIO_INFO1_MASK status */
+	volatile unsigned short	int_info1;			/* SD_INFO1 status */
+	volatile unsigned short	int_info2;			/* SD_INFO2 status */
+	volatile unsigned short	int_info1_mask;		/* SD_INFO1_MASK status */
+	volatile unsigned short	int_info2_mask;		/* SD_INFO2_MASK status */
+	volatile unsigned short	int_io_info;		/* SDIO_INFO1 status */
+	volatile unsigned short	int_io_info_mask;	/* SDIO_INFO1_MASK status */
 	unsigned long	voltage;			/* system supplied voltage */
 	int				error;				/* error detail information */
 	unsigned short	stop;				/* compulsory stop flag */

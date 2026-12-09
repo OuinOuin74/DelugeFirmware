@@ -162,12 +162,25 @@ int32_t uartFlush(int32_t item) {
 	return 1;
 }
 
+static inline uint32_t uartSaveAndDisableIRQ(void) {
+	uint32_t cpsr;
+	__asm__ volatile("mrs %0, cpsr\n\t"
+	                 "cpsid i\n\t"
+	                 : "=r"(cpsr)
+	                 :
+	                 : "memory");
+	return cpsr;
+}
+
+static inline void uartRestoreIRQ(uint32_t cpsr) {
+	__asm__ volatile("msr cpsr_c, %0\n\t" : : "r"(cpsr) : "memory");
+}
+
 // Warning - this will sometimes (not always) be called in a timer ISR
 void uartFlushIfNotSending(int32_t item) {
+	uint32_t cpsr = uartSaveAndDisableIRQ();
 
 	if (!uartItems[item].txSending) {
-		// There should be no way the DMA TX-complete interrupt could occur in this bit, cos we could only be here if
-		// it'd already completed and set txSending to 0...
 		int32_t sentAny = uartFlush(item);
 
 		if (sentAny) {
@@ -180,11 +193,10 @@ void uartFlushIfNotSending(int32_t item) {
 	// Applies to MIDI only - if sending was already happening, take note that we want to send additional stuff as soon
 	// as that's done. For PIC, this always happens anyway
 	else {
-		// WARNING - it'd be a problem if the DMA TX-finished interrupt occurred right here...
-		// And when not using volatiles, we also could end up here if that interrupt occurred shortly before the if
-		// statement above at the start
 		uartItems[item].shouldDoConsecutiveTransferAfter = 1;
 	}
+
+	uartRestoreIRQ(cpsr);
 }
 
 int32_t uartGetTxBufferFullnessByItem(int32_t item) {
@@ -263,6 +275,7 @@ uint32_t* uartGetCharWithTiming(int32_t timingCaptureItem, char* readData) {
 // Warning - obviously this gets called in a DMA ISR
 // This is the function which seems to cause a crash if called via interrupt during the above one
 void tx_interrupt(int32_t item) {
+	uint32_t cpsr = uartSaveAndDisableIRQ();
 
 	uartItems[item].txBufferReadPos = uartItems[item].txBufferReadPosAfterTransfer;
 
@@ -277,12 +290,14 @@ void tx_interrupt(int32_t item) {
 			DMACn(txDmaChannels[item]).CHCTRL_n =
 			    DMAC_CHCTRL_0S_CLRTC | DMAC_CHCTRL_0S_SETEN
 			    | DMAC_CHCTRL_0S_CLREND; // ---- Enable DMA Transfer and clear TC bit ----
+			uartRestoreIRQ(cpsr);
 			return;
 		}
 	}
 
 	// If nothing sent...
 	uartItems[item].txSending = 0;
+	uartRestoreIRQ(cpsr);
 
 	// Clear Transfer End Bit Status - but hey we actually don't need to do this to clear the interrupt - provided we're
 	// not going to be reading these flags later
