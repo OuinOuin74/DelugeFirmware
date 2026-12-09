@@ -171,7 +171,9 @@ void PlaybackHandler::playButtonPressed(int32_t buttonPressLatency) {
 
 	// If not currently playing
 	if (!playbackState) {
-		setupPlaybackUsingInternalClock(buttonPressLatency);
+		// Play alone starts from the current pad scroll position; Shift+Play starts from the beginning (0)
+		bool startFromScroll = !Buttons::isShiftButtonPressed();
+		setupPlaybackUsingInternalClock(buttonPressLatency, true, startFromScroll);
 		D_PRINTLN("Play");
 	}
 
@@ -277,17 +279,25 @@ void PlaybackHandler::recordButtonPressed() {
 	}
 }
 
-void PlaybackHandler::setupPlaybackUsingInternalClock(int32_t buttonPressLatency, bool allowCountIn) {
+void PlaybackHandler::setupPlaybackUsingInternalClock(int32_t buttonPressLatency, bool allowCountIn,
+                                                      bool startFromScroll) {
 	if (!currentSong) {
 		return;
 	}
 
 	decideOnCurrentPlaybackMode(); // Must be done up here - we reference currentPlaybackMode a bit below
 
-	// Allow playback to start from current scroll if holding down <> knob
+	// Start from the current pad scroll position when requested (Play alone, X_ENC+Play, or Arranger recording),
+	// unless Shift is held to force playback from the beginning (0).
 	int32_t newPos = 0;
-	if (Buttons::isButtonPressed(deluge::hid::button::X_ENC)
-	    || (getRootUI() == &arrangerView && recording == RecordingMode::NORMAL)) {
+	bool isShiftHeld = Buttons::isShiftButtonPressed();
+	bool isXEncHeld = Buttons::isButtonPressed(deluge::hid::button::X_ENC);
+	bool hasTimelineScroll = getRootUI()
+	                         && (getRootUI()->isTimelineView()
+	                             || (getRootUI() != &sessionView && getRootUI() != &performanceSessionView));
+	if (!isShiftHeld
+	    && (isXEncHeld || (startFromScroll && hasTimelineScroll)
+	        || (getRootUI() == &arrangerView && recording == RecordingMode::NORMAL))) {
 
 		int32_t navSys;
 		if (getRootUI() && getRootUI()->isTimelineView()) {
