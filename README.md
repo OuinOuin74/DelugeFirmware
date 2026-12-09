@@ -24,6 +24,7 @@ Prebuilt `.bin` binaries are published on the [Releases](https://github.com/Ouin
 | :--- | :--- | :--- |
 | **`Play`** | Stopped in a Clip, Arranger, or other timeline view | Starts playback from the **current horizontal pad scroll position** (no need to hold `◄►` + `Play`). In Song / Performance views (no timeline scroll), starts normally. |
 | **`Shift` + `Play`** | Stopped in any timeline view | Forces playback to start from the **beginning (position 0)**. |
+| **`Shift` + `Play`** | **While playing** | **Panic / Kill Switch**: stops playback and **immediately silences all sound** — cuts all active voices (synths, kits, audio tracks) and clears all Delay, ModFX (Chorus / Flanger / Phaser / GrainFX), Stutter, Compressor, and global Reverb buffers. *(Pressing `Play` alone still stops normally and lets FX tails decay naturally.)* |
 | **`◄►` (Horizontal encoder press) + `Play`** | Stopped | Still starts from the current scroll position (preserved for compatibility). |
 | **Top row pad `x = 12` (`y = 7`)** | `Settings > Firmware Version` | Displays a popup with the live filtered **battery / system voltage in `mV`** (next to the built-in diagnostic pads: `x = 13` PIC firmware version, `x = 14` active voices, `x = 15` available internal RAM). |
 
