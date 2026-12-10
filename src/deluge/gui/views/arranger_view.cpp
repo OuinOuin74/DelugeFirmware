@@ -1529,11 +1529,6 @@ getItFromSection:
 				}
 
 				if (x == xPressed && y == yPressedEffective) {
-					// if a section clip instance was changed to an arrangement only clip instance,
-					// the clip itself is created on pad release
-					if (lastInteractedSection == 255 && !lastInteractedClipInstance->clip) {
-						createNewClipForClipInstance(output, lastInteractedClipInstance);
-					}
 
 					// If no action to perform...
 					if (!actionOnDepress || (int32_t)(AudioEngine::audioSampleTimer - pressTime) >= kShortPressTime) {
