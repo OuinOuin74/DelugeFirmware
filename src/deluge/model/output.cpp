@@ -44,6 +44,22 @@ Output::Output(OutputType newType) : type(newType) {
 Output::~Output() {
 }
 
+Clip* Output::getClipFromName(String* name) {
+	for (int32_t c = 0; c < currentSong->sessionClips.getNumElements(); c++) {
+		Clip* clip = currentSong->sessionClips.getClipAtIndex(c);
+		if (clip->output == this && clip->clipName.equalsCaseIrrespective(name)) {
+			return clip;
+		}
+	}
+	for (int32_t c = 0; c < currentSong->arrangementOnlyClips.getNumElements(); c++) {
+		Clip* clip = currentSong->arrangementOnlyClips.getClipAtIndex(c);
+		if (clip->output == this && clip->clipName.equalsCaseIrrespective(name)) {
+			return clip;
+		}
+	}
+	return nullptr;
+}
+
 void Output::setupWithoutActiveClip(ModelStack* modelStack) {
 	inValidState = true;
 }

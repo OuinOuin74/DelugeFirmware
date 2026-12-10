@@ -10,6 +10,7 @@
 #include "gui/ui/audio_recorder.h"
 #include "gui/ui/browser/sample_browser.h"
 #include "gui/ui/keyboard/keyboard_screen.h"
+#include "gui/ui/rename/rename_clipname_ui.h"
 #include "gui/ui/rename/rename_drum_ui.h"
 #include "gui/ui/rename/rename_output_ui.h"
 #include "gui/ui/sample_marker_editor.h"
@@ -884,6 +885,9 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool 
 		// For Kit Instrument Clip with Affect Entire Enabled
 		else if (setupKitGlobalFXMenu && (getCurrentOutputType() == OutputType::KIT)
 		         && (getCurrentInstrumentClip()->affectEntire)) {
+			if (x == 11 && y == 5 && handleClipName()) {
+				return ActionResult::DEALT_WITH;
+			}
 			if (x <= (kDisplayWidth - 2)) {
 				item = paramShortcutsForKitGlobalFX[x][y];
 			}
@@ -914,6 +918,10 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool 
 		else {
 			// Shortcut to edit a parameter
 			if (x < 14 || (x == 14 && y < 5)) {
+
+				if (x == 11 && y == 5 && handleClipName()) {
+					return ActionResult::DEALT_WITH;
+				}
 
 				if (editingCVOrMIDIClip()) {
 					if (x == 11) {
@@ -1615,6 +1623,25 @@ void SoundEditor::renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]) {
 	}
 
 	currentMenuItem->renderOLED();
+}
+
+bool SoundEditor::handleClipName() {
+	Clip* clip = getCurrentClip();
+	Output* output = getCurrentOutput();
+	if (!clip || !output) {
+		return false;
+	}
+
+	if (clip->type == ClipType::INSTRUMENT) {
+		if (output->type == OutputType::SYNTH || output->type == OutputType::MIDI_OUT || output->type == OutputType::CV
+		    || (output->type == OutputType::KIT && getRootUI()->getAffectEntire())) {
+			renameClipNameUI.clip = clip;
+			openUI(&renameClipNameUI);
+			return true;
+		}
+	}
+
+	return false;
 }
 
 /*

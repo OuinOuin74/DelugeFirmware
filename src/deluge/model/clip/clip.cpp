@@ -673,6 +673,9 @@ bool Clip::writeDataToFile(Song* song) {
 	if (section != 255) {
 		storageManager.writeAttribute("section", section);
 	}
+	if (!clipName.isEmpty()) {
+		storageManager.writeAttribute("clipName", clipName.get());
+	}
 
 	// storageManager.writeTag("activeModFunction", modKnobMode);
 
@@ -702,6 +705,10 @@ void Clip::readTagFromFile(char const* tagName, Song* song, int32_t* readAutomat
 
 	if (!strcmp(tagName, "isPlaying")) {
 		activeIfNoSolo = storageManager.readTagOrAttributeValueInt();
+	}
+
+	else if (!strcmp(tagName, "clipName")) {
+		storageManager.readTagOrAttributeValueString(&clipName);
 	}
 
 	else if (!strcmp(tagName, "isSoloing")) {

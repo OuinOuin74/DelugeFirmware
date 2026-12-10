@@ -199,6 +199,9 @@ public:
 	virtual bool renderSidebar(uint32_t whichRows = 0, RGB image[][kDisplayWidth + kSideBarWidth] = nullptr,
 	                           uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth] = nullptr) = 0;
 
+	// Optional per-clip name (displayed on OLED line 3 when set; falls back to Section N / Unique)
+	String clipName;
+
 protected:
 	virtual void posReachedEnd(ModelStackWithTimelineCounter* modelStack); // May change the TimelineCounter in the
 	                                                                       // modelStack if new Clip got created
