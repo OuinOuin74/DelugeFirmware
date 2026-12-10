@@ -180,67 +180,7 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 
 	// Scale mode button
 	if (b == SCALE_MODE) {
-		if (inCardRoutine) {
-			return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
-		}
-
-		// Kits can't do scales!
-		if (getCurrentOutputType() == OutputType::KIT) {
-			if (on) {
-				indicator_leds::indicateAlertOnLed(IndicatorLED::KIT);
-			}
-			return ActionResult::DEALT_WITH;
-		}
-
-		actionLogger.deleteAllLogs(); // Can't undo past this!
-
-		if (on) {
-
-			if (currentUIMode == UI_MODE_NONE || currentUIMode == UI_MODE_SCALE_MODE_BUTTON_PRESSED) {
-
-				// If user holding shift and we're already in scale mode, cycle through available scales
-				if (Buttons::isShiftButtonPressed() && getCurrentInstrumentClip()->inScaleMode) {
-					cycleThroughScales();
-					recalculateColours();
-					uiNeedsRendering(this);
-					// Hook point for specificMidiDevice
-					iterateAndCallSpecificDeviceHook(MIDIDeviceUSBHosted::Hook::HOOK_ON_CHANGE_SCALE);
-				}
-
-				// Or, no shift button - normal behaviour
-				else {
-					currentUIMode = UI_MODE_SCALE_MODE_BUTTON_PRESSED;
-					exitScaleModeOnButtonRelease = true;
-					if (!getCurrentInstrumentClip()->inScaleMode) {
-						calculateDefaultRootNote(); // Calculate it now so we can show the user even before they've
-						                            // released the button
-						flashDefaultRootNoteOn = false;
-						flashDefaultRootNote();
-						// Hook point for specificMidiDevice
-						iterateAndCallSpecificDeviceHook(MIDIDeviceUSBHosted::Hook::HOOK_ON_CHANGE_SCALE);
-					}
-				}
-			}
-
-			// If user is auditioning just one NoteRow, we can go directly into Scale Mode and set that root note
-			else if (oneNoteAuditioning() && !getCurrentInstrumentClip()->inScaleMode) {
-				cancelAllAuditioning();
-				enterScaleMode(lastAuditionedYDisplay);
-			}
-		}
-		else {
-			if (currentUIMode == UI_MODE_SCALE_MODE_BUTTON_PRESSED) {
-				currentUIMode = UI_MODE_NONE;
-				if (getCurrentInstrumentClip()->inScaleMode) {
-					if (exitScaleModeOnButtonRelease) {
-						exitScaleMode();
-					}
-				}
-				else {
-					enterScaleMode();
-				}
-			}
-		}
+		return handleScaleButtonAction(on, inCardRoutine);
 	}
 
 	// Song view button
@@ -771,12 +711,6 @@ doCancelPopup:
 				goto doCancelPopup;
 			}
 		}
-
-		if (on && (currentUIMode == UI_MODE_NONE) && !Buttons::isShiftButtonPressed()) {
-			if (getCurrentInstrumentClip()->isScaleModeClip()) {
-				currentSong->displayCurrentRootNoteAndScaleName();
-			}
-		}
 	}
 
 	else {
@@ -789,6 +723,86 @@ passToOthers:
 		return ClipView::buttonAction(b, on, inCardRoutine);
 	}
 
+	return ActionResult::DEALT_WITH;
+}
+
+ActionResult InstrumentClipView::handleScaleButtonAction(bool on, bool inCardRoutine) {
+	if (inCardRoutine) {
+		return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+	}
+
+	// Kits can't do scales!
+	if (getCurrentOutputType() == OutputType::KIT) {
+		if (on) {
+			indicator_leds::indicateAlertOnLed(IndicatorLED::KIT);
+		}
+		return ActionResult::DEALT_WITH;
+	}
+
+	actionLogger.deleteAllLogs(); // Can't undo past this!
+
+	bool inScaleMode = getCurrentInstrumentClip()->inScaleMode;
+
+	if (on) {
+		if (currentUIMode == UI_MODE_NONE || currentUIMode == UI_MODE_SCALE_MODE_BUTTON_PRESSED) {
+			// If user holding shift and we're already in scale mode, cycle through available scales
+			if (Buttons::isShiftButtonPressed() && inScaleMode) {
+				cycleThroughScales();
+				recalculateColours();
+				uiNeedsRendering(getCurrentUI());
+				// Hook point for specificMidiDevice
+				iterateAndCallSpecificDeviceHook(MIDIDeviceUSBHosted::Hook::HOOK_ON_CHANGE_SCALE);
+			}
+			// Or, no shift button - normal behaviour
+			else {
+				currentUIMode = UI_MODE_SCALE_MODE_BUTTON_PRESSED;
+				exitScaleModeOnButtonRelease = true;
+				scaleButtonPressTime = AudioEngine::audioSampleTimer;
+				// if you're already in scale mode, display the current scale
+				if (inScaleMode) {
+					currentSong->displayCurrentRootNoteAndScaleName();
+				}
+				else {
+					calculateDefaultRootNote(); // Calculate it now so we can show the user even before they've
+					                            // released the button
+					flashDefaultRootNoteOn = false;
+					flashDefaultRootNote();
+					// Hook point for specificMidiDevice
+					iterateAndCallSpecificDeviceHook(MIDIDeviceUSBHosted::Hook::HOOK_ON_CHANGE_SCALE);
+				}
+			}
+		}
+		// If user is auditioning just one NoteRow, we can go directly into Scale Mode and set that root note
+		else if (oneNoteAuditioning()) {
+			if (inScaleMode) {
+				changeRootNote(lastAuditionedYDisplay);
+			}
+			else {
+				cancelAllAuditioning();
+				enterScaleMode(lastAuditionedYDisplay);
+			}
+		}
+	}
+	else {
+		// Button release
+		if (currentUIMode == UI_MODE_SCALE_MODE_BUTTON_PRESSED) {
+			currentUIMode = UI_MODE_NONE;
+		}
+		if (exitScaleModeOnButtonRelease
+		    && (int32_t)(AudioEngine::audioSampleTimer - scaleButtonPressTime) < kShortPressTime) {
+			exitScaleModeOnButtonRelease = false;
+			if (inScaleMode) {
+				display->cancelPopup();
+				exitScaleMode();
+			}
+			else {
+				enterScaleMode();
+			}
+		}
+		else if (inScaleMode && display->have7SEG()) {
+			displayCurrentScaleName();
+		}
+	}
 	return ActionResult::DEALT_WITH;
 }
 
@@ -1580,10 +1594,10 @@ possiblyAuditionPad:
 
 				if (velocity && getCurrentOutputType() != OutputType::KIT) { // We probably couldn't have got this far
 					                                                         // if it was a Kit, but let's just check
+					exitScaleModeOnButtonRelease = false;
 					if (getCurrentInstrumentClip()->inScaleMode) {
 						currentUIMode = UI_MODE_NONE; // So that the upcoming render of the sidebar comes out correctly
 						changeRootNote(y);
-						exitScaleModeOnButtonRelease = false;
 					}
 					else {
 						enterScaleMode(y);
@@ -4091,54 +4105,66 @@ void InstrumentClipView::enterScaleMode(uint8_t yDisplay) {
 
 	int32_t newScroll = setupForEnteringScaleMode(newRootNote, yDisplay);
 
-	// See which NoteRows need to animate
-	PadLEDs::numAnimatedRows = 0;
-	for (int32_t i = 0; i < clip->noteRows.getNumElements(); i++) {
-		NoteRow* thisNoteRow = clip->noteRows.getElement(i);
-		int32_t yVisualTo = clip->getYVisualFromYNote(thisNoteRow->y, currentSong);
-		int32_t yDisplayTo = yVisualTo - newScroll;
-		int32_t yDisplayFrom = thisNoteRow->y - clip->yScroll;
+	UI* currentUI = getCurrentUI();
 
-		// If this NoteRow is going to end up on-screen or come from on-screen...
-		if ((yDisplayTo >= 0 && yDisplayTo < kDisplayHeight) || (yDisplayFrom >= 0 && yDisplayFrom < kDisplayHeight)) {
+	// don't do animation if called from another view (e.g. automation view)
+	if (currentUI == this) {
+		// See which NoteRows need to animate
+		PadLEDs::numAnimatedRows = 0;
+		for (int32_t i = 0; i < clip->noteRows.getNumElements(); i++) {
+			NoteRow* thisNoteRow = clip->noteRows.getElement(i);
+			int32_t yVisualTo = clip->getYVisualFromYNote(thisNoteRow->y, currentSong);
+			int32_t yDisplayTo = yVisualTo - newScroll;
+			int32_t yDisplayFrom = thisNoteRow->y - clip->yScroll;
 
-			ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addNoteRow(thisNoteRow->y, thisNoteRow);
+			// If this NoteRow is going to end up on-screen or come from on-screen...
+			if ((yDisplayTo >= 0 && yDisplayTo < kDisplayHeight)
+			    || (yDisplayFrom >= 0 && yDisplayFrom < kDisplayHeight)) {
 
-			PadLEDs::animatedRowGoingTo[PadLEDs::numAnimatedRows] = yDisplayTo;
-			PadLEDs::animatedRowGoingFrom[PadLEDs::numAnimatedRows] = yDisplayFrom;
-			RGB mainColour = clip->getMainColourFromY(thisNoteRow->y, thisNoteRow->getColourOffset(clip));
-			RGB tailColour = mainColour.forTail();
-			RGB blurColour = mainColour.forBlur();
+				ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addNoteRow(thisNoteRow->y, thisNoteRow);
 
-			thisNoteRow->renderRow(
-			    this, mainColour, tailColour, blurColour, PadLEDs::imageStore[PadLEDs::numAnimatedRows],
-			    PadLEDs::occupancyMaskStore[PadLEDs::numAnimatedRows], true, modelStackWithNoteRow->getLoopLength(),
-			    clip->allowNoteTails(modelStackWithNoteRow), kDisplayWidth, currentSong->xScroll[NAVIGATION_CLIP],
-			    currentSong->xZoom[NAVIGATION_CLIP]);
-			drawMuteSquare(thisNoteRow, PadLEDs::imageStore[PadLEDs::numAnimatedRows],
-			               PadLEDs::occupancyMaskStore[PadLEDs::numAnimatedRows]);
-			PadLEDs::numAnimatedRows++;
-			if (PadLEDs::numAnimatedRows >= kMaxNumAnimatedRows) {
-				break;
+				PadLEDs::animatedRowGoingTo[PadLEDs::numAnimatedRows] = yDisplayTo;
+				PadLEDs::animatedRowGoingFrom[PadLEDs::numAnimatedRows] = yDisplayFrom;
+				RGB mainColour = clip->getMainColourFromY(thisNoteRow->y, thisNoteRow->getColourOffset(clip));
+				RGB tailColour = mainColour.forTail();
+				RGB blurColour = mainColour.forBlur();
+
+				thisNoteRow->renderRow(
+				    this, mainColour, tailColour, blurColour, PadLEDs::imageStore[PadLEDs::numAnimatedRows],
+				    PadLEDs::occupancyMaskStore[PadLEDs::numAnimatedRows], true, modelStackWithNoteRow->getLoopLength(),
+				    clip->allowNoteTails(modelStackWithNoteRow), kDisplayWidth, currentSong->xScroll[NAVIGATION_CLIP],
+				    currentSong->xZoom[NAVIGATION_CLIP]);
+				drawMuteSquare(thisNoteRow, PadLEDs::imageStore[PadLEDs::numAnimatedRows],
+				               PadLEDs::occupancyMaskStore[PadLEDs::numAnimatedRows]);
+				PadLEDs::numAnimatedRows++;
+				if (PadLEDs::numAnimatedRows >= kMaxNumAnimatedRows) {
+					break;
+				}
 			}
 		}
-	}
 
-	PadLEDs::setupInstrumentClipCollapseAnimation(false);
+		PadLEDs::setupInstrumentClipCollapseAnimation(false);
+	}
 
 	clip->yScroll = newScroll;
 
-	displayCurrentScaleName();
+	if (display->haveOLED()) {
+		currentSong->displayCurrentRootNoteAndScaleName();
+	}
+	else {
+		displayCurrentScaleName();
+	}
 
 	// And tidy up
 	recalculateColours();
-	currentUIMode = UI_MODE_NOTEROWS_EXPANDING_OR_COLLAPSING;
-	PadLEDs::recordTransitionBegin(kNoteRowCollapseSpeed);
 	setLedStates();
 
-	// drawAllAuditionSquares(false);
-
-	PadLEDs::renderNoteRowExpandOrCollapse();
+	// don't do animation if called from another view (e.g. automation view)
+	if (currentUI == this) {
+		currentUIMode = UI_MODE_NOTEROWS_EXPANDING_OR_COLLAPSING;
+		PadLEDs::recordTransitionBegin(kNoteRowCollapseSpeed);
+		PadLEDs::renderNoteRowExpandOrCollapse();
+	}
 
 	// Hook point for specificMidiDevice
 	iterateAndCallSpecificDeviceHook(MIDIDeviceUSBHosted::Hook::HOOK_ON_ENTER_SCALE_MODE);
@@ -4181,48 +4207,56 @@ void InstrumentClipView::exitScaleMode() {
 	ModelStackWithTimelineCounter* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
 	InstrumentClip* clip = (InstrumentClip*)modelStack->getTimelineCounter();
 
-	// See which NoteRows need to animate
-	PadLEDs::numAnimatedRows = 0;
-	for (int32_t i = 0; i < clip->noteRows.getNumElements(); i++) {
-		NoteRow* thisNoteRow = clip->noteRows.getElement(i);
-		int32_t yDisplayTo = thisNoteRow->y - (clip->yScroll + scrollAdjust);
-		clip->inScaleMode = true;
-		int32_t yDisplayFrom = clip->getYVisualFromYNote(thisNoteRow->y, currentSong) - clip->yScroll;
-		clip->inScaleMode = false;
+	UI* currentUI = getCurrentUI();
+	// don't do animation if called from another view (e.g. automation view)
+	if (currentUI == this) {
+		// See which NoteRows need to animate
+		PadLEDs::numAnimatedRows = 0;
+		for (int32_t i = 0; i < clip->noteRows.getNumElements(); i++) {
+			NoteRow* thisNoteRow = clip->noteRows.getElement(i);
+			int32_t yDisplayTo = thisNoteRow->y - (clip->yScroll + scrollAdjust);
+			clip->inScaleMode = true;
+			int32_t yDisplayFrom = clip->getYVisualFromYNote(thisNoteRow->y, currentSong) - clip->yScroll;
+			clip->inScaleMode = false;
 
-		// If this NoteRow is going to end up on-screen or come from on-screen...
-		if ((yDisplayTo >= 0 && yDisplayTo < kDisplayHeight) || (yDisplayFrom >= 0 && yDisplayFrom < kDisplayHeight)) {
-			PadLEDs::animatedRowGoingTo[PadLEDs::numAnimatedRows] = yDisplayTo;
-			PadLEDs::animatedRowGoingFrom[PadLEDs::numAnimatedRows] = yDisplayFrom;
-			RGB mainColour = clip->getMainColourFromY(thisNoteRow->y, thisNoteRow->getColourOffset(clip));
-			RGB tailColour = mainColour.forTail();
-			RGB blurColour = mainColour.forBlur();
+			// If this NoteRow is going to end up on-screen or come from on-screen...
+			if ((yDisplayTo >= 0 && yDisplayTo < kDisplayHeight)
+			    || (yDisplayFrom >= 0 && yDisplayFrom < kDisplayHeight)) {
+				PadLEDs::animatedRowGoingTo[PadLEDs::numAnimatedRows] = yDisplayTo;
+				PadLEDs::animatedRowGoingFrom[PadLEDs::numAnimatedRows] = yDisplayFrom;
+				RGB mainColour = clip->getMainColourFromY(thisNoteRow->y, thisNoteRow->getColourOffset(clip));
+				RGB tailColour = mainColour.forTail();
+				RGB blurColour = mainColour.forBlur();
 
-			ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addNoteRow(thisNoteRow->y, thisNoteRow);
+				ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addNoteRow(thisNoteRow->y, thisNoteRow);
 
-			thisNoteRow->renderRow(
-			    this, mainColour, tailColour, blurColour, PadLEDs::imageStore[PadLEDs::numAnimatedRows],
-			    PadLEDs::occupancyMaskStore[PadLEDs::numAnimatedRows], true, modelStackWithNoteRow->getLoopLength(),
-			    clip->allowNoteTails(modelStackWithNoteRow), kDisplayWidth, currentSong->xScroll[NAVIGATION_CLIP],
-			    currentSong->xZoom[NAVIGATION_CLIP]);
-			drawMuteSquare(thisNoteRow, PadLEDs::imageStore[PadLEDs::numAnimatedRows],
-			               PadLEDs::occupancyMaskStore[PadLEDs::numAnimatedRows]);
-			PadLEDs::numAnimatedRows++;
-			if (PadLEDs::numAnimatedRows >= kMaxNumAnimatedRows) {
-				break;
+				thisNoteRow->renderRow(
+				    this, mainColour, tailColour, blurColour, PadLEDs::imageStore[PadLEDs::numAnimatedRows],
+				    PadLEDs::occupancyMaskStore[PadLEDs::numAnimatedRows], true, modelStackWithNoteRow->getLoopLength(),
+				    clip->allowNoteTails(modelStackWithNoteRow), kDisplayWidth, currentSong->xScroll[NAVIGATION_CLIP],
+				    currentSong->xZoom[NAVIGATION_CLIP]);
+				drawMuteSquare(thisNoteRow, PadLEDs::imageStore[PadLEDs::numAnimatedRows],
+				               PadLEDs::occupancyMaskStore[PadLEDs::numAnimatedRows]);
+				PadLEDs::numAnimatedRows++;
+				if (PadLEDs::numAnimatedRows >= kMaxNumAnimatedRows) {
+					break;
+				}
 			}
 		}
 	}
 
 	clip->yScroll += scrollAdjust;
 
-	PadLEDs::setupInstrumentClipCollapseAnimation(false);
-
 	recalculateColours();
-	currentUIMode = UI_MODE_NOTEROWS_EXPANDING_OR_COLLAPSING;
-	PadLEDs::recordTransitionBegin(kNoteRowCollapseSpeed);
 	setLedStates();
-	PadLEDs::renderNoteRowExpandOrCollapse();
+
+	// don't do animation if called from another view (e.g. automation view)
+	if (currentUI == this) {
+		PadLEDs::setupInstrumentClipCollapseAnimation(false);
+		currentUIMode = UI_MODE_NOTEROWS_EXPANDING_OR_COLLAPSING;
+		PadLEDs::recordTransitionBegin(kNoteRowCollapseSpeed);
+		PadLEDs::renderNoteRowExpandOrCollapse();
+	}
 
 	// Hook point for specificMidiDevice
 	iterateAndCallSpecificDeviceHook(MIDIDeviceUSBHosted::Hook::HOOK_ON_EXIT_SCALE_MODE);
@@ -4245,7 +4279,7 @@ void InstrumentClipView::changeRootNote(uint8_t yDisplay) {
 	int32_t newRootNote = getCurrentInstrumentClip()->getYNoteFromYVisual(oldYVisual, currentSong);
 
 	setupChangingOfRootNote(newRootNote, yDisplay);
-	displayCurrentScaleName();
+	currentSong->displayCurrentRootNoteAndScaleName();
 
 	recalculateColours();
 	uiNeedsRendering(this);
