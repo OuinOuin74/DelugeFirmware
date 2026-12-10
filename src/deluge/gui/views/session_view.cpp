@@ -22,6 +22,7 @@
 #include "gui/colour/colour.h"
 #include "gui/colour/palette.h"
 #include "gui/context_menu/audio_input_selector.h"
+#include "gui/context_menu/clip_settings/new_clip_type.h"
 #include "gui/context_menu/launch_style.h"
 #include "gui/menu_item/colour.h"
 #include "gui/ui/keyboard/keyboard_screen.h"
@@ -3104,6 +3105,46 @@ bool SessionView::gridCreateNewTrackForClip(OutputType type, InstrumentClip* cli
 	return true;
 }
 
+bool SessionView::gridCreateNewTrackForAudioClip(AudioClip* newClip) {
+	AudioOutput* newOutput = currentSong->createNewAudioOutput();
+	if (!newOutput) {
+		return false;
+	}
+
+	char modelStackMemory[MODEL_STACK_MAX_SIZE];
+	ModelStack* modelStack = setupModelStackWithSong(modelStackMemory, currentSong);
+	newClip->setOutput(modelStack->addTimelineCounter(newClip), newOutput);
+
+	return true;
+}
+
+AudioClip* SessionView::gridCreateAudioClipWithNewTrack() {
+	void* memory = GeneralMemoryAllocator::get().allocMaxSpeed(sizeof(AudioClip));
+	if (!memory) {
+		display->displayError(Error::INSUFFICIENT_RAM);
+		return nullptr;
+	}
+
+	AudioClip* newClip = new (memory) AudioClip();
+	if (!gridCreateNewTrackForAudioClip(newClip)) {
+		newClip->~AudioClip();
+		delugeDealloc(memory);
+		display->displayError(Error::INSUFFICIENT_RAM);
+		return nullptr;
+	}
+
+	newClip->colourOffset = random(72);
+	newClip->loopLength = currentSong->getBarLength();
+	newClip->activeIfNoSolo = false;
+	newClip->soloingInSessionMode = false;
+	newClip->wasActiveBefore = false;
+	newClip->isPendingOverdub = false;
+	newClip->isUnfinishedAutoOverdub = false;
+	newClip->armState = ArmState::OFF;
+
+	return newClip;
+}
+
 InstrumentClip* SessionView::gridCreateClipWithNewTrack(OutputType type) {
 	// Allocate new clip
 	void* memory = GeneralMemoryAllocator::get().allocMaxSpeed(sizeof(InstrumentClip));
@@ -3132,7 +3173,8 @@ InstrumentClip* SessionView::gridCreateClipWithNewTrack(OutputType type) {
 	return newClip;
 }
 
-Clip* SessionView::gridCreateClip(uint32_t targetSection, Output* targetOutput, Clip* sourceClip) {
+Clip* SessionView::gridCreateClip(uint32_t targetSection, Output* targetOutput, Clip* sourceClip,
+                                  OutputType newTrackType) {
 	actionLogger.deleteAllLogs();
 
 	Clip* newClip = nullptr;
@@ -3163,8 +3205,12 @@ Clip* SessionView::gridCreateClip(uint32_t targetSection, Output* targetOutput, 
 
 	// Create new clip in new track
 	else {
-		// This is the right position to add immediate type creation
-		newClip = gridCreateClipWithNewTrack(OutputType::SYNTH);
+		if (newTrackType == OutputType::AUDIO) {
+			newClip = gridCreateAudioClipWithNewTrack();
+		}
+		else {
+			newClip = gridCreateClipWithNewTrack(newTrackType);
+		}
 	}
 
 	// Set new clip section and add it to the list
@@ -3432,16 +3478,22 @@ ActionResult SessionView::gridHandlePadsEdit(int32_t x, int32_t y, int32_t on, C
 			// Create new track on empty slots
 			if (clip == nullptr) {
 				uint32_t trackCount = gridTrackCount();
-				auto trackIndex = gridTrackIndexFromX(x, trackCount);
 
 				// Create clip if it does not exist
 				if ((x + currentSong->songGridScrollX) <= trackCount) {
 					Output* track = gridTrackFromX(x, trackCount);
-					clip = gridCreateClip(gridSectionFromY(y), track, nullptr);
-					// Immediately start playing it for new tracks
-					if (clip != nullptr && track == nullptr) {
-						gridToggleClipPlay(clip, true);
+					if (track == nullptr) {
+						// New track in Grid View: let user pick clip type before releasing pad
+						selectedClipTimePressed = AudioEngine::audioSampleTimer;
+						auto& menu = gui::context_menu::clip_settings::newClipType;
+						menu.gridX = x;
+						menu.gridY = y;
+						menu.targetSection = gridSectionFromY(y);
+						menu.setupAndCheckAvailability();
+						openUI(&menu);
+						return ActionResult::ACTIONED_AND_CAUSED_CHANGE;
 					}
+					clip = gridCreateClip(gridSectionFromY(y), track, nullptr);
 				}
 			}
 
@@ -3502,6 +3554,48 @@ ActionResult SessionView::gridHandlePadsEdit(int32_t x, int32_t y, int32_t on, C
 	}
 
 	return ActionResult::ACTIONED_AND_CAUSED_CHANGE;
+}
+
+void SessionView::gridFinishNewTrackClipCreation(int32_t x, int32_t y, uint32_t targetSection, OutputType outputType,
+                                                 bool padAlreadyReleased) {
+	currentUIMode = UI_MODE_NONE;
+	setCentralLEDStates();
+
+	Clip* clip = gridCreateClip(targetSection, nullptr, nullptr, outputType);
+	if (clip == nullptr) {
+		clipPressEnded();
+		requestRendering(this);
+		return;
+	}
+
+	lastTypeCreated = outputType;
+	gridToggleClipPlay(clip, true);
+	currentSong->setCurrentClip(clip);
+	view.setActiveModControllableTimelineCounter(clip);
+
+	if (padAlreadyReleased) {
+		gridResetPresses(true, true);
+		renderViewDisplay();
+	}
+	else {
+		currentUIMode = UI_MODE_CLIP_PRESSED_IN_SONG_VIEW;
+		performActionOnPadRelease = false;
+		view.displayOutputName(clip->output, true, clip);
+		if (display->haveOLED()) {
+			deluge::hid::display::OLED::sendMainImage();
+			deluge::hid::display::OLED::removePopup();
+		}
+	}
+
+	requestRendering(this);
+}
+
+void SessionView::gridCancelNewTrackClipCreation() {
+	currentUIMode = UI_MODE_NONE;
+	setCentralLEDStates();
+	gridResetPresses(true, true);
+	renderViewDisplay();
+	requestRendering(this);
 }
 
 ActionResult SessionView::gridHandlePadsLaunch(int32_t x, int32_t y, int32_t on, Clip* clip) {

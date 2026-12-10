@@ -22,6 +22,7 @@
 #include "hid/button.h"
 #include "storage/flash_storage.h"
 
+class AudioClip;
 class Editor;
 class InstrumentClip;
 class Clip;
@@ -121,6 +122,10 @@ public:
 	// Members for grid layout
 	inline bool gridFirstPadActive() { return (gridFirstPressedX != -1 && gridFirstPressedY != -1); }
 	ActionResult gridHandlePads(int32_t x, int32_t y, int32_t on);
+	void gridFinishNewTrackClipCreation(int32_t x, int32_t y, uint32_t targetSection, OutputType outputType,
+	                                    bool padAlreadyReleased);
+	void gridCancelNewTrackClipCreation();
+	OutputType lastTypeCreated{OutputType::NONE};
 
 	// ui
 	UIType getUIType() { return UIType::SESSION_VIEW; }
@@ -191,9 +196,12 @@ private:
 
 	Clip* gridCloneClip(Clip* sourceClip);
 	Clip* gridCreateClipInTrack(Output* targetOutput);
+	bool gridCreateNewTrackForAudioClip(AudioClip* clip);
 	bool gridCreateNewTrackForClip(OutputType type, InstrumentClip* clip, bool copyDrumsFromClip);
+	AudioClip* gridCreateAudioClipWithNewTrack();
 	InstrumentClip* gridCreateClipWithNewTrack(OutputType type);
-	Clip* gridCreateClip(uint32_t targetSection, Output* targetOutput = nullptr, Clip* sourceClip = nullptr);
+	Clip* gridCreateClip(uint32_t targetSection, Output* targetOutput = nullptr, Clip* sourceClip = nullptr,
+	                     OutputType newTrackType = OutputType::SYNTH);
 	void gridClonePad(uint32_t sourceX, uint32_t sourceY, uint32_t targetX, uint32_t targetY);
 
 	void gridStartSection(uint32_t section, bool instant);

@@ -467,6 +467,10 @@ PLACE_SDRAM_DATA Language seven_segment{
         {STRING_FOR_DEFAULT_HIGH_CPU_USAGE_INDICATOR, "CPU"},
 
         {STRING_FOR_HOLD_TIME, "HOLD"},
+
+        {STRING_FOR_DEFAULT_CLIP_TYPE, "CLIP"},
+        {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "TYPE"},
+        {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "LAST"},
     },
     &built_in::english,
 };
