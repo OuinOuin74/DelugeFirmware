@@ -514,6 +514,9 @@ void OLED::drawStringAlignRight(char const* string, int32_t pixelY, uint8_t* ima
 void OLED::drawStringCentredShrinkIfNecessary(char const* string, int32_t pixelY, uint8_t* image, int32_t imageWidth,
                                               int32_t textWidth, int32_t textHeight) {
 	int32_t length = strlen(string);
+	if (length <= 0) {
+		return;
+	}
 	int32_t maxTextWidth = (uint8_t)OLED_MAIN_WIDTH_PIXELS / (uint32_t)length;
 	if (textWidth > maxTextWidth) {
 		int32_t newHeight = (uint32_t)(textHeight * maxTextWidth) / (uint32_t)textWidth;
@@ -943,8 +946,13 @@ void copyBackgroundAroundForeground(uint8_t backgroundImage[][OLED_MAIN_WIDTH_PI
 
 	// Copy stuff to left and right
 	for (int32_t row = firstRow; row <= lastRow; row++) {
-		memcpy(foregroundImage[row], backgroundImage[row], minX);
-		memcpy(&foregroundImage[row][maxX + 1], &backgroundImage[row][maxX + 1], OLED_MAIN_WIDTH_PIXELS - maxX - 1);
+		if (minX > 0) {
+			memcpy(foregroundImage[row], backgroundImage[row], minX);
+		}
+		if (maxX + 1 < OLED_MAIN_WIDTH_PIXELS) {
+			memcpy(&foregroundImage[row][maxX + 1], &backgroundImage[row][maxX + 1],
+			       OLED_MAIN_WIDTH_PIXELS - maxX - 1);
+		}
 	}
 
 	// Partial row below
@@ -1354,6 +1362,7 @@ void OLED::stopBlink() {
 
 struct SideScroller {
 	char const* text; // NULL means not active.
+	char textBuf[128];
 	int32_t textLength;
 	int32_t pos;
 	int32_t startX;
@@ -1376,14 +1385,18 @@ void OLED::setupSideScroller(int32_t index, std::string_view text, int32_t start
                              int32_t endY, int32_t textSpacingX, int32_t textSizeY, bool doHighlight) {
 
 	SideScroller* scroller = &sideScrollers[index];
-	scroller->textLength = text.size();
+	size_t copyLen = std::min<size_t>(text.size(), sizeof(scroller->textBuf) - 1);
+	scroller->textLength = static_cast<int32_t>(copyLen);
 	scroller->stringLengthPixels = scroller->textLength * textSpacingX;
 	scroller->boxLengthPixels = endX - startX;
 	if (scroller->stringLengthPixels <= scroller->boxLengthPixels) {
+		scroller->text = NULL;
 		return;
 	}
 
-	scroller->text = text.data();
+	memcpy(scroller->textBuf, text.data(), copyLen);
+	scroller->textBuf[copyLen] = '\0';
+	scroller->text = scroller->textBuf;
 	scroller->pos = 0;
 	scroller->startX = startX;
 	scroller->endX = endX;

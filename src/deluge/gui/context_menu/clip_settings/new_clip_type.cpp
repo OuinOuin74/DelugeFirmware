@@ -64,7 +64,7 @@ bool NewClipType::setupAndCheckAvailability() {
 	indicator_leds::blinkLed(IndicatorLED::BACK);
 
 	if (display->haveOLED()) {
-		scrollPos = currentOption;
+		scrollPos = std::min<int32_t>(currentOption, static_cast<int32_t>(kNumValues) - 2);
 	}
 
 	return true;
@@ -162,7 +162,10 @@ ActionResult NewClipType::buttonAction(deluge::hid::Button b, bool on, bool inCa
 	using namespace deluge::hid::button;
 
 	if (!on) {
-		return ActionResult::DEALT_WITH;
+		if (b == SELECT_ENC || b == BACK || b == SYNTH || b == KIT || b == MIDI || b == CV) {
+			return ActionResult::DEALT_WITH;
+		}
+		return ActionResult::NOT_DEALT_WITH;
 	}
 
 	if (inCardRoutine) {

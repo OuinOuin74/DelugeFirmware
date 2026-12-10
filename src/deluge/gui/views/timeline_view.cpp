@@ -170,8 +170,8 @@ ActionResult TimelineView::horizontalEncoderAction(int32_t offset) {
 			}
 
 			// Constrain to zoom limits
-			if ((zoomMagnitude == -1 && oldXZoom <= 3)
-			    || (zoomMagnitude == 1 && oldXZoom >= std::min<uint32_t>(clipLengthMaxZoom * 16, kMaxZoom))) {
+			uint64_t maxAllowedZoom = std::min<uint64_t>(static_cast<uint64_t>(clipLengthMaxZoom) * 16, kMaxZoom);
+			if ((zoomMagnitude == -1 && oldXZoom <= 3) || (zoomMagnitude == 1 && static_cast<uint64_t>(oldXZoom) >= maxAllowedZoom)) {
 				goto getOut;
 			}
 

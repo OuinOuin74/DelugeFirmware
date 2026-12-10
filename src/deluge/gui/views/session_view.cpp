@@ -3193,7 +3193,13 @@ void SessionView::copyClipName(Clip* source, Clip* target, Output* targetOutput)
 		end--;
 	}
 	if (end < sourceEnd) {
-		counter = std::atoi(newName.data() + end);
+		if (sourceEnd - end <= 9) {
+			counter = std::atoi(newName.data() + end) + 1;
+		}
+		else {
+			// Avoid 32-bit integer overflow on long numeric suffixes (e.g. timestamps)
+			end = sourceEnd;
+		}
 	}
 	// Keep trying until we have a name that's unique on the target track
 	while (targetOutput->getClipFromName(newName.data()) != nullptr) {

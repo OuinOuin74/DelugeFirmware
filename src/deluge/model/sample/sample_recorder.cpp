@@ -1094,9 +1094,31 @@ doFinishCapturing:
 				size_t samplesToCopy = minThresholdMargin;
 				StereoFloatSample approxRMSLevel =
 				    envelopeFollower.calcApproxRMS((StereoSample*)beginInputNow, numSamplesThisCycle);
-				if (std::max(approxRMSLevel.l, approxRMSLevel.r) > startValueThreshold) {
+				float triggerLevel;
+				if (mode == AudioInputChannel::LEFT) {
+					triggerLevel = approxRMSLevel.l;
+				}
+				else if (mode == AudioInputChannel::RIGHT) {
+					triggerLevel = approxRMSLevel.r;
+				}
+				else {
+					triggerLevel = std::max(approxRMSLevel.l, approxRMSLevel.r);
+				}
+
+				if (triggerLevel > startValueThreshold) {
 					thresholdRecording = false;
 					samplesToCopy += numSamplesThisCycle;
+				}
+				else {
+					// Keep stats clean while waiting for the threshold to trigger
+					recordPeakL = recordPeakR = recordPeakLMinusR = 0;
+					recordingClippedRecently = false;
+					recordSumL = 0;
+					recordSumR = 0;
+					recordSumLPlusR = 0;
+					recordSumLMinusR = 0;
+					recordMax = -2147483648;
+					recordMin = 2147483647;
 				}
 
 				if (numSamplesCaptured > minThresholdMargin) {

@@ -34,6 +34,9 @@ RenameClipNameUI::RenameClipNameUI() {
 }
 
 bool RenameClipNameUI::opened() {
+	if (!clip) {
+		return false;
+	}
 	bool success = QwertyUI::opened();
 	if (!success) {
 		return false;
@@ -102,8 +105,8 @@ bool RenameClipNameUI::exitUI() {
 }
 
 ActionResult RenameClipNameUI::padAction(int32_t x, int32_t y, int32_t on) {
-	// Audition pad (#2610)
-	if (x == kDisplayWidth + 1) {
+	// Audition pad (#2610) - only valid for InstrumentClips
+	if (x == kDisplayWidth + 1 && clip && clip->type == ClipType::INSTRUMENT) {
 		return instrumentClipView.padAction(x, y, on);
 	}
 
@@ -126,7 +129,8 @@ ActionResult RenameClipNameUI::padAction(int32_t x, int32_t y, int32_t on) {
 }
 
 ActionResult RenameClipNameUI::verticalEncoderAction(int32_t offset, bool inCardRoutine) {
-	if (Buttons::isShiftButtonPressed() || Buttons::isButtonPressed(deluge::hid::button::X_ENC)) {
+	if (Buttons::isShiftButtonPressed() || Buttons::isButtonPressed(deluge::hid::button::X_ENC) || !clip
+	    || clip->type != ClipType::INSTRUMENT) {
 		return ActionResult::DEALT_WITH;
 	}
 	return instrumentClipView.verticalEncoderAction(offset, inCardRoutine);

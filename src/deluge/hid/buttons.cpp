@@ -216,10 +216,16 @@ ActionResult buttonAction(deluge::hid::Button b, bool on, bool inCardRoutine) {
 		// Press off
 		else {
 			if (display->hasPopupOfType(DisplayPopupType::THRESHOLD_RECORDING_MODE)) {
+				if (audioRecorder.thresholdRecordingModeChanged && inCardRoutine) {
+					return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+				}
 				display->cancelPopup();
 				audioRecorder.saveThresholdRecordingModeIfChanged();
 			}
 			else if (audioRecorder.thresholdRecordingModeChanged) {
+				if (inCardRoutine) {
+					return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+				}
 				audioRecorder.saveThresholdRecordingModeIfChanged();
 			}
 			else if (!recordButtonPressUsedUp

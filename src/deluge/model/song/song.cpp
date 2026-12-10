@@ -69,7 +69,7 @@ Clip* getCurrentClip() {
 /// Do not call in static/global constructors, song won't exist yet
 InstrumentClip* getCurrentInstrumentClip() {
 	Clip* currentClip = currentSong->getCurrentClip();
-	if (currentClip->type == ClipType::INSTRUMENT) {
+	if (currentClip && currentClip->type == ClipType::INSTRUMENT) {
 		return (InstrumentClip*)currentClip;
 	}
 	return nullptr;
@@ -78,7 +78,7 @@ InstrumentClip* getCurrentInstrumentClip() {
 /// Do not call in static/global constructors, song won't exist yet
 AudioClip* getCurrentAudioClip() {
 	Clip* currentClip = currentSong->getCurrentClip();
-	if (currentClip->type == ClipType::AUDIO) {
+	if (currentClip && currentClip->type == ClipType::AUDIO) {
 		return (AudioClip*)currentClip;
 	}
 	return nullptr;
@@ -6092,7 +6092,9 @@ void Song::displayCurrentRootNoteAndScaleName() {
 		bool isSongOrArrangerView = (currentUI == &sessionView || currentUI == &arrangerView);
 		// Update scale directly on OLED in Song / Arranger View instead of popping up a box
 		if (isSongOrArrangerView && !deluge::hid::display::OLED::isPermanentPopupPresent()
-		    && currentUIMode != UI_MODE_HOLDING_ARRANGEMENT_ROW && currentUIMode != UI_MODE_CLIP_PRESSED_IN_SONG_VIEW) {
+		    && currentUIMode != UI_MODE_HOLDING_ARRANGEMENT_ROW
+		    && currentUIMode != UI_MODE_HOLDING_ARRANGEMENT_ROW_AUDITION
+		    && currentUIMode != UI_MODE_CLIP_PRESSED_IN_SONG_VIEW) {
 			sessionView.displayCurrentRootNoteAndScaleName(popupMsg, true);
 			deluge::hid::display::OLED::sendMainImage();
 			return;

@@ -2286,7 +2286,8 @@ squareStartPosSet:
 							int32_t relativeSquarePos =
 							    (square == 0 ? farLeftPos : squareEndPos[square - 1]) - clipInstance->pos;
 							int32_t loopLength = clipInstance->clip->loopLength;
-							bool isLoopStart = (loopLength > 0) && (relativeSquarePos % loopLength == 0);
+							bool isLoopStart =
+							    (loopLength > 0) && (relativeSquarePos >= 0) && (relativeSquarePos % loopLength == 0);
 
 							if (isLoopStart) {
 								image[square] =

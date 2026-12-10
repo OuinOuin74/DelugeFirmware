@@ -426,45 +426,41 @@ void AutomationView::initializeView() {
 	setAutomationParamType();
 
 	InstrumentClip* clip = getCurrentInstrumentClip();
-	Output* output = clip->output;
-	OutputType outputType = output->type;
 
-	if (!onArrangerView) {
-		// only applies to instrument clips (not audio)
-		if (clip) {
-			// check if we for some reason, left the automation view, then switched clip types, then came back in
-			// if you did that...reset the parameter selection and save the current parameter type selection
-			// so we can check this again next time it happens
-			if (outputType != clip->lastSelectedOutputType) {
-				if (inAutomationEditor()) {
-					initParameterSelection();
-				}
+	if (!onArrangerView && clip) {
+		Output* output = clip->output;
+		OutputType outputType = output->type;
 
-				clip->lastSelectedOutputType = outputType;
+		// check if we for some reason, left the automation view, then switched clip types, then came back in
+		// if you did that...reset the parameter selection and save the current parameter type selection
+		// so we can check this again next time it happens
+		if (outputType != clip->lastSelectedOutputType) {
+			if (inAutomationEditor()) {
+				initParameterSelection();
 			}
 
-			// if we're in a kit, we want to make sure the param selected is valid for current context
-			// e.g. only UNPATCHED_GLOBAL param kind's can be used with Kit Affect Entire enabled
-			if ((outputType == OutputType::KIT) && (clip->lastSelectedParamKind != params::Kind::NONE)) {
-				if (clip->lastSelectedParamKind == params::Kind::UNPATCHED_GLOBAL) {
-					clip->affectEntire = true;
-				}
-				else {
-					clip->affectEntire = false;
-				}
-			}
+			clip->lastSelectedOutputType = outputType;
+		}
 
-			// if you're not in note editor, turn led off if it's on
-			if (clip->wrapEditing) {
-				indicator_leds::setLedState(IndicatorLED::CROSS_SCREEN_EDIT, inNoteEditor());
+		// if we're in a kit, we want to make sure the param selected is valid for current context
+		// e.g. only UNPATCHED_GLOBAL param kind's can be used with Kit Affect Entire enabled
+		if ((outputType == OutputType::KIT) && (clip->lastSelectedParamKind != params::Kind::NONE)) {
+			if (clip->lastSelectedParamKind == params::Kind::UNPATCHED_GLOBAL) {
+				clip->affectEntire = true;
+			}
+			else {
+				clip->affectEntire = false;
 			}
 		}
-	}
 
-	// if we're in the note editor and we're in a kit,
-	// check that the lastAuditionedYDisplay is in sync with the selected drum
-	if (inNoteEditor()) {
-		if (outputType == OutputType::KIT) {
+		// if you're not in note editor, turn led off if it's on
+		if (clip->wrapEditing) {
+			indicator_leds::setLedState(IndicatorLED::CROSS_SCREEN_EDIT, inNoteEditor());
+		}
+
+		// if we're in the note editor and we're in a kit,
+		// check that the lastAuditionedYDisplay is in sync with the selected drum
+		if (inNoteEditor() && outputType == OutputType::KIT) {
 			potentiallyVerticalScrollToSelectedDrum(clip, output);
 		}
 	}
@@ -1345,6 +1341,7 @@ void AutomationView::renderNoteEditorDisplayOLED(InstrumentClip* clip, OutputTyp
 	}
 
 	char noteRowName[50];
+	noteRowName[49] = '\0';
 
 	if (modelStackWithNoteRow->getNoteRowAllowNull()) {
 		if (isKit) {
@@ -1526,6 +1523,7 @@ void AutomationView::renderNoteEditorDisplay7SEG(InstrumentClip* clip, OutputTyp
 	else {
 		// display note / drum name
 		char noteRowName[50];
+		noteRowName[49] = '\0';
 		if (modelStackWithNoteRow->getNoteRowAllowNull()) {
 			if (isKit) {
 				DEF_STACK_STRING_BUF(drumName, 50);
@@ -1953,7 +1951,8 @@ void AutomationView::handleCrossScreenButtonAction(bool on) {
 						ModelStackWithNoteRow* modelStackWithNoteRow =
 						    clip->getNoteRowOnScreen(instrumentClipView.lastAuditionedYDisplay,
 						                             modelStack); // don't create
-						if (clip->wrapEditLevel < modelStackWithNoteRow->getLoopLength()) {
+						if (modelStackWithNoteRow->getNoteRowAllowNull()
+						    && clip->wrapEditLevel < modelStackWithNoteRow->getLoopLength()) {
 							clip->wrapEditing = true;
 						}
 					}
@@ -5626,7 +5625,8 @@ bool AutomationView::getAffectEntire() {
 		}
 	}
 	// otherwise if you're not in the kit sound menu, use the clip affect entire state
-	return getCurrentInstrumentClip()->affectEntire;
+	InstrumentClip* clip = getCurrentInstrumentClip();
+	return clip ? clip->affectEntire : false;
 }
 
 void AutomationView::blinkShortcuts() {

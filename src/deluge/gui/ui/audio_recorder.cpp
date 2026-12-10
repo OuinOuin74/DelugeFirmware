@@ -238,15 +238,17 @@ void AudioRecorder::process() {
 			else if (!updatedRecordingStatus && !recorder->thresholdRecording
 			         && (recorder->numSamplesCaptured > recorder->minThresholdMargin)) {
 				updatedRecordingStatus = true;
-				if (display->have7SEG()) {
-					display->setText("REC", false, 255, true);
-				}
-				else {
-					deluge::hid::display::OLED::clearMainImage();
-					deluge::hid::display::OLED::drawStringCentred(
-					    "Recording", 19, deluge::hid::display::OLED::oledMainImage[0], OLED_MAIN_WIDTH_PIXELS,
-					    kTextBigSpacingX, kTextBigSizeY);
-					deluge::hid::display::OLED::sendMainImage();
+				if (getCurrentUI() == this) {
+					if (display->have7SEG()) {
+						display->setText("REC", false, 255, true);
+					}
+					else {
+						deluge::hid::display::OLED::clearMainImage();
+						deluge::hid::display::OLED::drawStringCentred(
+						    "Recording", 19, deluge::hid::display::OLED::oledMainImage[0], OLED_MAIN_WIDTH_PIXELS,
+						    kTextBigSpacingX, kTextBigSizeY);
+						deluge::hid::display::OLED::sendMainImage();
+					}
 				}
 			}
 		}
@@ -343,10 +345,8 @@ void AudioRecorder::displayThresholdRecordingMode() {
 }
 
 void AudioRecorder::saveThresholdRecordingModeIfChanged() {
-	if (thresholdRecordingModeChanged) {
+	if (thresholdRecordingModeChanged && !AudioEngine::audioRoutineLocked) {
 		thresholdRecordingModeChanged = false;
-		if (!AudioEngine::audioRoutineLocked) {
-			FlashStorage::writeSettings();
-		}
+		FlashStorage::writeSettings();
 	}
 }

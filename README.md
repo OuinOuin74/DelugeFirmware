@@ -35,13 +35,15 @@ Prebuilt `.bin` binaries are published on the [Releases](https://github.com/Ouin
 | **Hold Audition pad + `Velocity` pad (`x = 15, y = 1`)** *(or **`CLIP`** → **`Velocity` pad**)* | Instrument Clip View / Automation View (Kit requires `Affect Entire` off) | Enters **Velocity View** to program, insert, and remove note velocities per note row (with fine-tuning via `◄►`, pad selection ramps, quantize, and auditioning). *(v1.2.0 backport)* |
 | **Press `Select`** | Toggle (`ON`/`OFF`) menu items | Toggles the setting **directly without entering the submenu** (rendered as a checkbox on OLED and the last dot on 7-seg). *(v1.2.0 backport)* |
 | **Long-press `Scale`** | Clip / Keyboard / Automation View (in Scale Mode) | Displays the current **root note and scale name** without exiting Scale Mode (vertical encoder click scale popup removed). *(v1.2.0 backport)* |
+| **Hold `Affect Entire` + edit parameter** | Kit Sound Editor (`Affect Entire` LED flashes) | Batch-edits **all Sound parameters** across every `SoundDrum` row in the Kit (except Oscillator Type and patch cable strengths). *(v1.3.0 backport)* |
+| **`Learn` + `◄►` (Horizontal encoder press)** / **`Shift` + `Learn` + `◄►`** | Automation View (Automation Editor) | **Copy / Paste** automation for the current parameter (matching the Instrument Clip View note copy/paste shortcut; also supports CV clips). *(v1.3.0 backport)* |
 | **Horizontal zoom out (`◄►` press + turn)** | Clip View | **Maximum zoom out** is no longer limited to the clip length. *(v1.2.0 backport)* |
 
 ---
 
 ## OLED Display, Recording & UI Changes
 
-*(Visual OLED changes below apply to OLED-equipped Deluge units; Threshold Recording, Master Transpose cents, 4-press Tap Tempo, toggle dot, Velocity View, clip creation, Performance shortcut, and Arranger optimization also benefit 7-Segment units.)*
+*(Visual OLED changes below apply to OLED-equipped Deluge units; Threshold Recording, Master Transpose cents, Kit Affect Entire batch editing, Automation copy/paste, 4-press Tap Tempo, toggle dot, Velocity View, clip creation, Performance shortcut, and Arranger optimization also benefit 7-Segment units.)*
 
 ### 1. Song & Arranger View Layout
 Backported from Community Firmware v1.3.0:
@@ -68,8 +70,11 @@ Positioned in the **top-left corner**, symmetrical to the metronome + BPM on the
 * *Hardware note*: Because the Deluge measures system rail voltage rather than using a dedicated coulomb-counting fuel gauge, the percentage is an approximation (roughly ±5–10% depending on cell wear and load such as LED brightness or internal speaker), and true cell percentage cannot be read while externally powered.
 
 ### 4. Selected Community Firmware v1.2.0 / v1.3.0 UI Polish & Sound Enhancements
+* **Kit `Affect Entire` Batch Sound Editing (`1.1.14`)**: Holding `Affect Entire` in Sound Editor (indicated by flashing `Affect Entire` LED) now batch-edits **all Sound parameters** across all `SoundDrum` rows in a Kit (excluding Oscillator Type and patch cable strengths; safely guarded against Reverb Sidechain and child UIs).
+* **Automation View Copy/Paste & Velocity View Quantize/UI Fixes (`1.1.14`)**: Adds `Learn + ◄►` / `Shift + Learn + ◄►` copy/paste in Automation View (including CV), fixes Velocity View quantize/humanize full-grid refresh and stuck UI modes, and fixes AudioClip Automation View crashes.
 * **Non-Blocking Corner Saving/Loading Animation (`1.1.14`)**: Replaces full-screen `Loading...` / `Saving...` popups on OLED with a compact cyclical procedural animation in the upper-right corner (rendered on the popup layer so preset browsing and the top-right BPM stay unobstructed; saving mirrors loading).
 * **Master Transpose Cents (`1.1.14`)**: The `MASTER > TRANSPOSE` menu now supports decimal **cents** fine-tuning (matching Oscillator and Modulator transpose UI); only written to XML when `cents != 0` to preserve v1.1.1 XML compatibility.
+* **Comprehensive Codebase & UI-Combo Audit (`1.1.14`)**: Fixes OLED side-scroller dangling pointer, AudioClip Automation View null dereferences, `AudioRecorder` resampling screen wipe, `RECORD` release Flash write during SD routines, mono `LEFT`/`RIGHT` threshold channel isolation, `SoundEditor` Affect Entire child-UI softlocks, `PerformanceSessionView` `Shift+Keyboard` exit bug, and more.
 * **Inline Menu Rendering (`1.1.11`)**: Toggle (`ON`/`OFF`) checkboxes, submenu `>` arrows, and inline parameter values in OLED menus.
 * **Playback-Friendly OLED Scrolling (`1.1.11`)**: Long scrolling text automatically pauses during playback to reduce visual clutter and OLED refresh overhead.
 * **Popup Stability Fix (`1.1.11`)**: Guards `OLED::popupText()` against out-of-bounds access on very long text strings.

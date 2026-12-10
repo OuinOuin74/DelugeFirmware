@@ -517,6 +517,7 @@ void PerformanceSessionView::renderFXDisplay(params::Kind paramKind, int32_t par
 		// display parameter name
 		char parameterName[30];
 		strncpy(parameterName, getParamDisplayName(paramKind, paramID), 29);
+		parameterName[29] = '\0';
 		if (display->haveOLED()) {
 			deluge::hid::display::OLED::clearMainImage();
 
@@ -878,15 +879,18 @@ ActionResult PerformanceSessionView::buttonAction(deluge::hid::Button b, bool on
 		else {
 			// if you released the keyboard button and it was held for longer than hold time
 			// switch back to session/arranger view (it just peeks performance view)
-			if (timeKeyboardShortcutPress != 0
-			    && ((AudioEngine::audioSampleTimer - timeKeyboardShortcutPress) >= FlashStorage::holdTime)) {
+			if (timeKeyboardShortcutPress != 0) {
+				bool shouldPeekExit =
+				    (AudioEngine::audioSampleTimer - timeKeyboardShortcutPress) >= FlashStorage::holdTime;
 				timeKeyboardShortcutPress = 0;
-				releaseViewOnExit(modelStack);
-				if (currentSong->lastClipInstanceEnteredStartPos != -1) {
-					changeRootUI(&arrangerView);
-				}
-				else {
-					changeRootUI(&sessionView);
+				if (shouldPeekExit) {
+					releaseViewOnExit(modelStack);
+					if (currentSong->lastClipInstanceEnteredStartPos != -1) {
+						changeRootUI(&arrangerView);
+					}
+					else {
+						changeRootUI(&sessionView);
+					}
 				}
 			}
 		}
@@ -987,7 +991,7 @@ ActionResult PerformanceSessionView::padAction(int32_t xDisplay, int32_t yDispla
 						sessionView.gridHandlePads(xDisplay, yDisplay, on);
 					}
 					// if you pressed the green or blue mode pads, go back to grid view and change mode
-					else if ((yDisplay == GridMode::GREEN) || (yDisplay == GridMode::BLUE)) {
+					else if (on && ((yDisplay == GridMode::GREEN) || (yDisplay == GridMode::BLUE))) {
 						releaseViewOnExit(modelStack);
 						changeRootUI(&sessionView);
 						sessionView.gridHandlePads(xDisplay, yDisplay, on);

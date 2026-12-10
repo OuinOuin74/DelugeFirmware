@@ -297,7 +297,11 @@ ActionResult SoundEditor::buttonAction(deluge::hid::Button b, bool on, bool inCa
 				handlePotentialParamMenuChange(b, on, inCardRoutine, currentMenuItem, getCurrentMenuItem());
 
 				if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR) {
-					if (editingKitRow() && getCurrentMenuItem()->usesAffectEntire()) {
+					if (getCurrentUI() != this) {
+						currentUIMode = UI_MODE_NONE;
+						view.setModLedStates();
+					}
+					else if (editingKitRow() && getCurrentMenuItem()->usesAffectEntire()) {
 						indicator_leds::blinkLed(IndicatorLED::AFFECT_ENTIRE, 255, 1);
 					}
 					else {
@@ -881,7 +885,7 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool 
 	}
 	else {
 		// allow automation view to handle interpolation and pad selection shortcut
-		if ((getRootUI() == &automationView) && (x == 0 && (y == 6) || (y == 7))) {
+		if ((getRootUI() == &automationView) && (x == 0 && (y == 6 || y == 7))) {
 			ignoreAction = true;
 		}
 	}
@@ -931,6 +935,10 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool 
 
 			// NAME shortcut
 			if (x == 11 && y == 5) {
+				if (getCurrentUI() == &soundEditor || getRootUI() == &automationView
+				    || currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR) {
+					return ActionResult::DEALT_WITH;
+				}
 				// Renames the output (track), not the clip
 				Output* output = getCurrentOutput();
 				if (output) {
@@ -1038,6 +1046,19 @@ doSetup:
 							// if automation view is open in the background
 							// potentially refresh grid if opening a new parameter menu
 							getCurrentMenuItem()->buttonAction(hid::button::SELECT_ENC, on, sdRoutineLock);
+						}
+					}
+
+					if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR) {
+						if (getCurrentUI() != &soundEditor) {
+							currentUIMode = UI_MODE_NONE;
+							view.setModLedStates();
+						}
+						else if (editingKitRow() && getCurrentMenuItem()->usesAffectEntire()) {
+							indicator_leds::blinkLed(IndicatorLED::AFFECT_ENTIRE, 255, 1);
+						}
+						else {
+							view.setModLedStates();
 						}
 					}
 				}
@@ -1657,6 +1678,11 @@ void SoundEditor::renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]) {
 }
 
 bool SoundEditor::handleClipName() {
+	if (getCurrentUI() == &soundEditor || getRootUI() == &automationView
+	    || currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR) {
+		return false;
+	}
+
 	Clip* clip = getCurrentClip();
 	Output* output = getCurrentOutput();
 	if (!clip || !output) {
