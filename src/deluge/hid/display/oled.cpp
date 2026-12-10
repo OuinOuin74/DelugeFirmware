@@ -26,6 +26,7 @@
 #include "hid/hid_sysex.h"
 #include "io/debug/log.h"
 #include "io/midi/sysex.h"
+#include "playback/playback_handler.h"
 #include "processing/engines/audio_engine.h"
 #include "util/cfunctions.h"
 #include "util/d_string.h"
@@ -1060,6 +1061,9 @@ void OLED::popupText(char const* text, bool persistent, DisplayPopupType type) {
 	}
 
 	for (int32_t l = 0; l < textLineBreakdown.numLines; l++) {
+		if (textPixelY >= OLED_MAIN_HEIGHT_PIXELS) {
+			break;
+		}
 		int32_t textPixelX = (OLED_MAIN_WIDTH_PIXELS - (kTextSpacingX * textLineBreakdown.lineLengths[l])) >> 1;
 		drawStringFixedLength(textLineBreakdown.lines[l], textLineBreakdown.lineLengths[l], textPixelX, textPixelY,
 		                      oledMainPopupImage[0], OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
@@ -1290,39 +1294,53 @@ void OLED::scrollingAndBlinkingTimerEvent() {
 		return; // Probably isn't necessary...
 	}
 
+	bool doScroll = !playbackHandler.isEitherClockActive(); // only scroll when playback is off
 	bool finished = true;
+	bool anyRendered = false;
 
 	for (int32_t s = 0; s < NUM_SIDE_SCROLLERS; s++) {
 		SideScroller* scroller = &sideScrollers[s];
 		if (scroller->text) {
-			if (scroller->finished) {
-				continue;
-			}
+			bool doRender = true;
+			if (doScroll) {
+				if (scroller->finished) {
+					continue;
+				}
 
-			scroller->pos += sideScrollerDirection;
+				scroller->pos += sideScrollerDirection;
 
-			if (scroller->pos <= 0) {
-				scroller->finished = true;
-			}
-			else if (scroller->pos >= scroller->stringLengthPixels - scroller->boxLengthPixels) {
-				scroller->finished = true;
+				if (scroller->pos <= 0) {
+					scroller->finished = true;
+				}
+				else if (scroller->pos >= scroller->stringLengthPixels - scroller->boxLengthPixels) {
+					scroller->finished = true;
+				}
+				else {
+					finished = false;
+				}
 			}
 			else {
-				finished = false;
+				// If playback is running, reset scroll position to beginning and stop scrolling
+				doRender = (scroller->pos > 0);
+				scroller->pos = 0;
 			}
 
-			// Ok, have to render.
-			clearAreaExact(scroller->startX, scroller->startY, scroller->endX - 1, scroller->endY, oledMainImage);
-			drawString(scroller->text, scroller->startX, scroller->startY, oledMainImage[0], OLED_MAIN_WIDTH_PIXELS,
-			           scroller->textSpacingX, scroller->textSizeY, scroller->pos, scroller->endX);
-			if (scroller->doHighlight) {
-				invertArea(scroller->startX, scroller->endX - scroller->startX, scroller->startY, scroller->endY,
-				           &OLED::oledMainImage[0]);
+			if (doRender) {
+				anyRendered = true;
+				clearAreaExact(scroller->startX, scroller->startY, scroller->endX - 1, scroller->endY, oledMainImage);
+				drawString(scroller->text, scroller->startX, scroller->startY, oledMainImage[0], OLED_MAIN_WIDTH_PIXELS,
+				           scroller->textSpacingX, scroller->textSizeY, scroller->pos, scroller->endX);
+				if (scroller->doHighlight) {
+					invertArea(scroller->startX, scroller->endX - scroller->startX, scroller->startY, scroller->endY,
+					           &OLED::oledMainImage[0]);
+				}
 			}
 		}
 	}
 
-	sendMainImage();
+	if (anyRendered) {
+		sendMainImage();
+	}
 
 	int32_t timeInterval;
 	if (!finished) {
@@ -1330,7 +1348,12 @@ void OLED::scrollingAndBlinkingTimerEvent() {
 	}
 	else {
 		timeInterval = 400;
-		sideScrollerDirection = -sideScrollerDirection;
+		if (doScroll) {
+			sideScrollerDirection = -sideScrollerDirection;
+		}
+		else {
+			sideScrollerDirection = 1;
+		}
 		for (int32_t s = 0; s < NUM_SIDE_SCROLLERS; s++) {
 			sideScrollers[s].finished = false;
 		}
