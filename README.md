@@ -28,9 +28,10 @@ Prebuilt `.bin` binaries are published on the [Releases](https://github.com/Ouin
 | **`◄►` (Horizontal encoder press) + `Play`** | Stopped | Still starts from the current scroll position (preserved for compatibility). |
 | **Top row pad `x = 12` (`y = 7`)** | `Settings > Firmware Version` | Displays a popup with the live filtered **battery / system voltage in `mV`** (next to the built-in diagnostic pads: `x = 13` PIC firmware version, `x = 14` active voices, `x = 15` available internal RAM). |
 | **Hold `Record` + turn `Select`** | Any view | View and change the global **Threshold Recording** mode (`DISABLED` / `LOW` / `MEDIUM` / `HIGH`), saved to Flash ROM on release. Also accessible under `SETTINGS > RECORDING > THRESHOLD RECORDING (THRE) > MODE`. *(v1.3.0 backport)* |
+| **`Tap Tempo`** | Any view | Requires **4 consecutive presses** to engage tap tempo (preventing accidental tempo changes; always active without an extra menu toggle). *(v1.3.0 backport)* |
 | **Hold empty pad + turn `Select`** | Song Grid View | Select the **new clip type** (`Synth`, `Kit`, `MIDI`, `CV`, `Audio`) before releasing the pad instead of immediately creating a Synth clip. Default type & "use last clip type" are configurable under `SETTINGS > DEFAULTS > UI > CLIP TYPE`. *(v1.2.0 backport)* |
 | **`Keyboard`** | Song Grid View | Enters **Performance View** directly (consistent with Song Row View and Arranger View). Pink Grid Mode has been removed. *(v1.2.0 backport)* |
-| **`Shift` + `Name` pad (`x = 11, y = 5`)** | Clip View (Synth / MIDI / CV, or Kit with `Affect Entire` on) | **Rename the current clip**. *(Without `Affect Entire` in a Kit, still renames the selected drum row.)* *(v1.2.0 backport)* |
+| **`Shift` + `Name` pad (`x = 11, y = 5`)** | Clip View (Synth / MIDI / CV, or Kit with `Affect Entire` on) | **Rename the current clip**. Copying a named clip automatically preserves and increments a unique numeric suffix on the target track (e.g. `BRIDGE` → `BRIDGE2` → `BRIDGE3`). *(Without `Affect Entire` in a Kit, still renames the selected drum row.)* *(v1.2.0 / v1.3.0 backport)* |
 | **Hold Audition pad + `Velocity` pad (`x = 15, y = 1`)** *(or **`CLIP`** → **`Velocity` pad**)* | Instrument Clip View / Automation View (Kit requires `Affect Entire` off) | Enters **Velocity View** to program, insert, and remove note velocities per note row (with fine-tuning via `◄►`, pad selection ramps, quantize, and auditioning). *(v1.2.0 backport)* |
 | **Press `Select`** | Toggle (`ON`/`OFF`) menu items | Toggles the setting **directly without entering the submenu** (rendered as a checkbox on OLED and the last dot on 7-seg). *(v1.2.0 backport)* |
 | **Long-press `Scale`** | Clip / Keyboard / Automation View (in Scale Mode) | Displays the current **root note and scale name** without exiting Scale Mode (vertical encoder click scale popup removed). *(v1.2.0 backport)* |
@@ -40,7 +41,7 @@ Prebuilt `.bin` binaries are published on the [Releases](https://github.com/Ouin
 
 ## OLED Display, Recording & UI Changes
 
-*(Visual OLED changes below apply to OLED-equipped Deluge units; Threshold Recording, toggle dot, Velocity View, clip creation, Performance shortcut, and Arranger optimization also benefit 7-Segment units.)*
+*(Visual OLED changes below apply to OLED-equipped Deluge units; Threshold Recording, Master Transpose cents, 4-press Tap Tempo, toggle dot, Velocity View, clip creation, Performance shortcut, and Arranger optimization also benefit 7-Segment units.)*
 
 ### 1. Song & Arranger View Layout
 Backported from Community Firmware v1.3.0:
@@ -49,10 +50,12 @@ Backported from Community Firmware v1.3.0:
 * **Bottom-left**: Current **root note and scale** name.
 
 ### 2. Clip Name & Section / `Unique` Indicator
-On the 3rd line of the OLED wherever a clip is shown, displays the clip's **custom name** (set via `Shift` + `Name` pad) if defined; otherwise automatically falls back to **`Section N`** (1-based) or **`Unique`** (for arrangement-only white clips):
-* **Song View**: while holding a clip pad.
-* **Arranger View**: while holding a clip instance or turning `Select` to cycle through sections / `Unique`.
-* **Clip Views & Keyboard View**: continuously visible inside `Synth`, `Kit`, `Audio`, `MIDI`, and `CV` clips, as well as while browsing presets, MIDI/CV channels, or changing output types.
+On the 3rd line of the OLED wherever a clip is shown:
+* **Named session clips**: displays the section number prefix followed by the custom name (e.g. **`3: CHORUS`**), scrolling automatically when long.
+* **Unnamed session clips**: displays **`Section N`** (1-based).
+* **Arrangement-only clips**: displays the clip's custom name if set, or **`Unique`** otherwise.
+* **Cloning named clips**: copying a named clip in Song Row or Grid View preserves its name and automatically adds/increments a numeric suffix until unique on the target track (e.g. `BRIDGE` → `BRIDGE2` → `BRIDGE3`).
+* Visible in **Song View** (while holding a clip pad), **Arranger View** (while holding a clip instance or turning `Select`), and continuously inside **Clip Views & Keyboard View** (`Synth`, `Kit`, `Audio`, `MIDI`, `CV`).
 
 ### 3. Battery Icon & Percentage Indicator (Top-Left)
 Positioned in the **top-left corner**, symmetrical to the metronome + BPM on the top-right:
@@ -64,12 +67,14 @@ Positioned in the **top-left corner**, symmetrical to the metronome + BPM on the
   * **Automatically hidden**: `CV / gate channel`, Performance edit mode, Settings menus, file/preset browsers, Automation view, Sample Marker editor, rename dialogs, context menus, Slicer, and popups — never overlaps existing text.
 * *Hardware note*: Because the Deluge measures system rail voltage rather than using a dedicated coulomb-counting fuel gauge, the percentage is an approximation (roughly ±5–10% depending on cell wear and load such as LED brightness or internal speaker), and true cell percentage cannot be read while externally powered.
 
-### 4. Selected Community Firmware v1.2.0 UI Polish & Optimizations (`1.1.11`)
-* **Inline Menu Rendering**: Toggle (`ON`/`OFF`) checkboxes, submenu `>` arrows, and inline parameter values in OLED menus.
-* **Playback-Friendly OLED Scrolling**: Long scrolling text automatically pauses during playback to reduce visual clutter and OLED refresh overhead.
-* **Popup Stability Fix**: Guards `OLED::popupText()` against out-of-bounds access on very long text strings.
-* **Improved Scale Mode Popups**: Root note + scale name shown on entering Scale Mode, changing root note, or long-pressing `Scale`.
-* **Faster Arranger View Clip Rendering**: Arranger clip pads no longer read note data when rendering (using integer modulo loop boundaries), improving Arranger UI performance.
+### 4. Selected Community Firmware v1.2.0 / v1.3.0 UI Polish & Sound Enhancements
+* **Non-Blocking Corner Saving/Loading Animation (`1.1.14`)**: Replaces full-screen `Loading...` / `Saving...` popups on OLED with a compact cyclical procedural animation in the upper-right corner (rendered on the popup layer so preset browsing and the top-right BPM stay unobstructed; saving mirrors loading).
+* **Master Transpose Cents (`1.1.14`)**: The `MASTER > TRANSPOSE` menu now supports decimal **cents** fine-tuning (matching Oscillator and Modulator transpose UI); only written to XML when `cents != 0` to preserve v1.1.1 XML compatibility.
+* **Inline Menu Rendering (`1.1.11`)**: Toggle (`ON`/`OFF`) checkboxes, submenu `>` arrows, and inline parameter values in OLED menus.
+* **Playback-Friendly OLED Scrolling (`1.1.11`)**: Long scrolling text automatically pauses during playback to reduce visual clutter and OLED refresh overhead.
+* **Popup Stability Fix (`1.1.11`)**: Guards `OLED::popupText()` against out-of-bounds access on very long text strings.
+* **Improved Scale Mode Popups (`1.1.11`)**: Root note + scale name shown on entering Scale Mode, changing root note, or long-pressing `Scale`.
+* **Faster Arranger View Clip Rendering (`1.1.11`)**: Arranger clip pads no longer read note data when rendering (using integer modulo loop boundaries), improving Arranger UI performance.
 
 ### 5. Threshold Recording (`1.1.13`, v1.3.0 Backport + Follow-Up Fixes)
 * **Global Setting (Flash ROM)**: `SETTINGS > RECORDING > THRESHOLD RECORDING (THRE) > MODE` (`DISABLED` / `LOW` / `MEDIUM` / `HIGH`), persisted in FlashStorage (no Song XML changes — full v1.1.1 XML compatibility).
