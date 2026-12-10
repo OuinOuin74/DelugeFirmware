@@ -29,8 +29,8 @@ Prebuilt `.bin` binaries are published on the [Releases](https://github.com/Ouin
 | **Top row pad `x = 12` (`y = 7`)** | `Settings > Firmware Version` | Displays a popup with the live filtered **battery / system voltage in `mV`** (next to the built-in diagnostic pads: `x = 13` PIC firmware version, `x = 14` active voices, `x = 15` available internal RAM). |
 | **Hold empty pad + turn `Select`** | Song Grid View | Select the **new clip type** (`Synth`, `Kit`, `MIDI`, `CV`, `Audio`) before releasing the pad instead of immediately creating a Synth clip. Default type & "use last clip type" are configurable under `SETTINGS > DEFAULTS > UI > CLIP TYPE`. *(v1.2.0 backport)* |
 | **`Keyboard`** | Song Grid View | Enters **Performance View** directly (consistent with Song Row View and Arranger View). Pink Grid Mode has been removed. *(v1.2.0 backport)* |
-| **`Shift` + `Name`** | Clip View | **Rename the current clip**. *(v1.2.0 backport)* |
-| **`Shift` + `Velocity` pad (`x = 7, y = 4`)** | Instrument Clip View / Automation View | Enters **Velocity View** to program, insert, and remove note velocities per note row (with fine-tuning via `◄►`, pad selection ramps, quantize, and auditioning). *(v1.2.0 backport)* |
+| **`Shift` + `Name` pad (`x = 11, y = 5`)** | Clip View (Synth / MIDI / CV, or Kit with `Affect Entire` on) | **Rename the current clip**. *(Without `Affect Entire` in a Kit, still renames the selected drum row.)* *(v1.2.0 backport)* |
+| **Hold Audition pad + `Velocity` pad (`x = 15, y = 1`)** *(or **`CLIP`** → **`Velocity` pad**)* | Instrument Clip View / Automation View (Kit requires `Affect Entire` off) | Enters **Velocity View** to program, insert, and remove note velocities per note row (with fine-tuning via `◄►`, pad selection ramps, quantize, and auditioning). *(v1.2.0 backport)* |
 | **Press `Select`** | Toggle (`ON`/`OFF`) menu items | Toggles the setting **directly without entering the submenu** (rendered as a checkbox on OLED and the last dot on 7-seg). *(v1.2.0 backport)* |
 | **Long-press `Scale`** | Clip / Keyboard / Automation View (in Scale Mode) | Displays the current **root note and scale name** without exiting Scale Mode (vertical encoder click scale popup removed). *(v1.2.0 backport)* |
 | **Horizontal zoom out (`◄►` press + turn)** | Clip View | **Maximum zoom out** is no longer limited to the clip length. *(v1.2.0 backport)* |
@@ -48,7 +48,7 @@ Backported from Community Firmware v1.3.0:
 * **Bottom-left**: Current **root note and scale** name.
 
 ### 2. Clip Name & Section / `Unique` Indicator
-On the 3rd line of the OLED wherever a clip is shown, displays the clip's **custom name** (set via `Shift` + `Name`) if defined; otherwise automatically falls back to **`Section N`** (1-based) or **`Unique`** (for arrangement-only white clips):
+On the 3rd line of the OLED wherever a clip is shown, displays the clip's **custom name** (set via `Shift` + `Name` pad) if defined; otherwise automatically falls back to **`Section N`** (1-based) or **`Unique`** (for arrangement-only white clips):
 * **Song View**: while holding a clip pad.
 * **Arranger View**: while holding a clip instance or turning `Select` to cycle through sections / `Unique`.
 * **Clip Views & Keyboard View**: continuously visible inside `Synth`, `Kit`, `Audio`, `MIDI`, and `CV` clips, as well as while browsing presets, MIDI/CV channels, or changing output types.
@@ -60,7 +60,7 @@ Positioned in the **top-left corner**, symmetrical to the metronome + BPM on the
 * **Smart non-overlapping placement across views**:
   * **Icon + text**: Song View, Arranger View, Performance View (normal mode), and Clip / Keyboard views for `Synth`, `Kit`, `MPE zone`, and `Internal`.
   * **Compact text only** (automatic fallback): Clip views with narrower top margins (`Audio track`, `MIDI channel`).
-  * **Automatically hidden**: `CV / gate channel`, Performance edit mode, Settings menus, file/preset browsers, Automation view, Sample Marker editor, and popups — never overlaps existing text.
+  * **Automatically hidden**: `CV / gate channel`, Performance edit mode, Settings menus, file/preset browsers, Automation view, Sample Marker editor, rename dialogs, context menus, Slicer, and popups — never overlaps existing text.
 * *Hardware note*: Because the Deluge measures system rail voltage rather than using a dedicated coulomb-counting fuel gauge, the percentage is an approximation (roughly ±5–10% depending on cell wear and load such as LED brightness or internal speaker), and true cell percentage cannot be read while externally powered.
 
 ### 4. Selected Community Firmware v1.2.0 UI Polish & Optimizations (`1.1.11`)
