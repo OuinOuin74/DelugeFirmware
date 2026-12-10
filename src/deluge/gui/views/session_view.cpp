@@ -74,7 +74,9 @@
 #include "util/d_string.h"
 #include "util/functions.h"
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <new>
 
 extern "C" {
@@ -1975,6 +1977,7 @@ ramError:
 	Clip* newClip = (Clip*)modelStack->getTimelineCounter();
 
 	newClip->section = (uint8_t)(newClip->section + 1) % kMaxNumSections;
+	copyClipName(clipToClone, newClip, clipToClone->output);
 
 	int32_t newIndex = yDisplayTo + currentSong->songViewYScroll;
 
@@ -3173,6 +3176,33 @@ InstrumentClip* SessionView::gridCreateClipWithNewTrack(OutputType type) {
 	return newClip;
 }
 
+void SessionView::copyClipName(Clip* source, Clip* target, Output* targetOutput) {
+	if (!source || !target || !targetOutput || source->clipName.isEmpty()) {
+		return;
+	}
+	// Room for original name plus any numeric suffix
+	DEF_STACK_STRING_BUF(newName, source->clipName.getLength() + 12);
+	newName.append(source->clipName.get());
+	// If the name already exists on the target output, append a number starting from 2
+	// ("BRIDGE" -> "BRIDGE2", "BRIDGE3", ...)
+	int32_t counter = 2;
+	// If the original already ends in a number, start from that number instead
+	int32_t sourceEnd = static_cast<int32_t>(newName.size());
+	int32_t end = sourceEnd;
+	while (end > 0 && std::isdigit(static_cast<unsigned char>(newName.data()[end - 1]))) {
+		end--;
+	}
+	if (end < sourceEnd) {
+		counter = std::atoi(newName.data() + end);
+	}
+	// Keep trying until we have a name that's unique on the target track
+	while (targetOutput->getClipFromName(newName.data()) != nullptr) {
+		newName.truncate(end);
+		newName.appendInt(counter++);
+	}
+	target->clipName.set(newName.data());
+}
+
 Clip* SessionView::gridCreateClip(uint32_t targetSection, Output* targetOutput, Clip* sourceClip,
                                   OutputType newTrackType) {
 	actionLogger.deleteAllLogs();
@@ -3282,6 +3312,9 @@ Clip* SessionView::gridCreateClip(uint32_t targetSection, Output* targetOutput, 
 				newAudioClip->setOutput(modelStack, targetOutput);
 			}
 		}
+
+		// Derive unique clip name on the finalized target track
+		copyClipName(sourceClip, newClip, newClip->output);
 	}
 
 	// Figure out the play pos for the new Clip if we're currently playing

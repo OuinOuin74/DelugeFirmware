@@ -2059,41 +2059,45 @@ oledDrawString:
 				                                              yPos + textSpacingY, textSpacingX, textSpacingY, false);
 			}
 
-			// Show clip name (if set) or clip section number ("Section N" / "Unique") on line 3
+			// Show section-prefixed clip name ("3: CHORUS") or "Section N" / "Unique" on line 3
 			bool const showUniqueInArranger =
 			    (!clip && getCurrentUI() == &arrangerView && currentUIMode == UI_MODE_HOLDING_ARRANGEMENT_ROW);
 			if (clip || showUniqueInArranger) {
 				int32_t sectionYPos = yPos + 14;
-				if (clip && !clip->clipName.isEmpty()) {
-					char const* clipNameStr = clip->clipName.get();
-					int32_t clipNamePixels = static_cast<int32_t>(strlen(clipNameStr)) * kTextSpacingX;
-					if (clipNamePixels <= OLED_MAIN_WIDTH_PIXELS) {
-						deluge::hid::display::OLED::drawStringCentred(clipNameStr, sectionYPos,
-						                                              deluge::hid::display::OLED::oledMainImage[0],
-						                                              OLED_MAIN_WIDTH_PIXELS, kTextSpacingX,
-						                                              kTextSpacingY);
+				// "Section NN" is 10, "NN: " is 4 => +12 over clip name length is always enough
+				size_t nameLen = (clip && !clip->clipName.isEmpty()) ? clip->clipName.getLength() : 0;
+				DEF_STACK_STRING_BUF(info, nameLen + 12);
+				if (!clip || clip->isArrangementOnlyClip()) {
+					if (clip && !clip->clipName.isEmpty()) {
+						info.append(clip->clipName.get());
 					}
 					else {
-						deluge::hid::display::OLED::drawString(clipNameStr, 0, sectionYPos,
-						                                       deluge::hid::display::OLED::oledMainImage[0],
-						                                       OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
-						deluge::hid::display::OLED::setupSideScroller(1, clipNameStr, 0, OLED_MAIN_WIDTH_PIXELS,
-						                                              sectionYPos, sectionYPos + kTextSpacingY,
-						                                              kTextSpacingX, kTextSpacingY, false);
-					}
-				}
-				else {
-					DEF_STACK_STRING_BUF(info, 16);
-					if (!clip || clip->isArrangementOnlyClip()) {
 						info.append("Unique");
 					}
-					else {
-						info.append("Section ");
-						info.appendInt(clip->section + 1);
-					}
+				}
+				else if (clip->clipName.isEmpty()) {
+					info.append("Section ");
+					info.appendInt(clip->section + 1);
+				}
+				else {
+					info.appendInt(clip->section + 1);
+					info.append(": ");
+					info.append(clip->clipName.get());
+				}
+
+				int32_t infoPixels = static_cast<int32_t>(info.size()) * kTextSpacingX;
+				if (infoPixels <= OLED_MAIN_WIDTH_PIXELS) {
 					deluge::hid::display::OLED::drawStringCentred(info.c_str(), sectionYPos,
 					                                              deluge::hid::display::OLED::oledMainImage[0],
 					                                              OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
+				}
+				else {
+					deluge::hid::display::OLED::drawString(info.c_str(), 0, sectionYPos,
+					                                       deluge::hid::display::OLED::oledMainImage[0],
+					                                       OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
+					deluge::hid::display::OLED::setupSideScroller(1, info.c_str(), 0, OLED_MAIN_WIDTH_PIXELS,
+					                                              sectionYPos, sectionYPos + kTextSpacingY,
+					                                              kTextSpacingX, kTextSpacingY, false);
 				}
 			}
 		}

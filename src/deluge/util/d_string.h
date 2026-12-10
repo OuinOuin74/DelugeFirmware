@@ -121,6 +121,11 @@ public:
 		}
 	}
 	void clear() { buf_[0] = 0; }
+	void truncate(std::size_t newSize) {
+		if (newSize < capacity_) {
+			buf_[newSize] = 0;
+		}
+	}
 
 	// TODO: Validate buffer size. This will overflow
 	void appendInt(int i, int minChars = 1) { intToString(i, buf_ + size(), minChars); }

@@ -133,6 +133,7 @@ public:
 
 	/// If there's a clip matching the name on this output, returns it.
 	Clip* getClipFromName(String* name);
+	Clip* getClipFromName(char const* name);
 
 	virtual void offerReceivedNote(ModelStackWithTimelineCounter* modelStackWithTimelineCounter, MIDIDevice* fromDevice,
 	                               bool on, int32_t channel, int32_t note, int32_t velocity, bool shouldRecordNotes,
