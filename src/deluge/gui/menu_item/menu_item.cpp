@@ -64,3 +64,9 @@ void MenuItem::drawItemsForOled(std::span<std::string_view> options, const int32
 		}
 	}
 }
+
+void MenuItem::renderSubmenuItemTypeForOled(int32_t yPixel) {
+	int32_t startX = getSubmenuItemTypeRenderIconStart();
+	deluge::hid::display::OLED::drawGraphicMultiLine(deluge::hid::display::OLED::submenuArrowIcon, startX, yPixel, 7,
+	                                                 deluge::hid::display::OLED::oledMainImage[0]);
+}

@@ -113,6 +113,36 @@ const uint8_t OLED::metronomeIcon[] = {
     0b11100100, //<
 };
 
+const uint8_t OLED::checkedBoxIcon[] = {
+    0b11111110, //<
+    0b10000010, //<
+    0b10011010, //<
+    0b10110010, //<
+    0b10011010, //<
+    0b10001100, //<
+    0b11100110, //<
+};
+
+const uint8_t OLED::uncheckedBoxIcon[] = {
+    0b11111110, //<
+    0b10000010, //<
+    0b10000010, //<
+    0b10000010, //<
+    0b10000010, //<
+    0b10000010, //<
+    0b11111110, //<
+};
+
+const uint8_t OLED::submenuArrowIcon[] = {
+    0b00000000, //<
+    0b00000000, //<
+    0b01000100, //<
+    0b00101000, //<
+    0b00010000, //<
+    0b00000000, //<
+    0b00000000, //<
+};
+
 static bool permanentPopupPresent = false;
 static int32_t batteryIndicatorYPos = -1;
 static int32_t batteryIndicatorMaxX = 0;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gui/ui/sound_editor.h"
 #include "value.h"
 
 namespace deluge::gui::menu_item {
@@ -12,6 +13,48 @@ public:
 
 	virtual void drawValue();
 	void drawPixelsForOled();
+	void displayToggleValue();
+
+	// don't enter menu on select button press
+	bool shouldEnterSubmenu() override { return false; }
+
+	// renders toggle item type in submenus after the item name
+	void renderSubmenuItemTypeForOled(int32_t yPixel) override;
+
+	// toggles boolean ON / OFF
+	void toggleValue() {
+		readCurrentValue();
+		setValue(!getValue());
+		writeCurrentValue();
+	};
+
+	// handles toggling a "toggle" menu from sub-menu level
+	// or handles going back up a level after making a selection from within toggle menu
+	MenuItem* selectButtonPress() override {
+		if (soundEditor.getCurrentMenuItem() == this) {
+			return nullptr; // go up a level
+		}
+		else {
+			toggleValue();
+			displayToggleValue();
+			return (MenuItem*)0xFFFFFFFF; // no navigation
+		}
+	}
+
+	// get toggle status for rendering checkbox on OLED
+	bool getToggleValue() {
+		readCurrentValue();
+		return this->getValue();
+	}
+
+	// get toggle status for rendering dot on 7SEG
+	uint8_t shouldDrawDotOnName() override {
+		readCurrentValue();
+		return this->getValue() ? 3 : 255;
+	}
+
+private:
+	const char* getNameFor(bool on);
 };
 
 /// the toggle pointer passed to this class must be valid for as long as the menu exists

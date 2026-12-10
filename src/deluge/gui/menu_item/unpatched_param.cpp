@@ -19,6 +19,7 @@
 #include "gui/ui/sound_editor.h"
 #include "gui/views/automation_view.h"
 #include "gui/views/view.h"
+#include "hid/display/oled.h"
 #include "model/clip/clip.h"
 #include "model/clip/instrument_clip.h"
 #include "model/model_stack.h"
@@ -26,6 +27,8 @@
 #include "modulation/params/param.h"
 #include "modulation/params/param_set.h"
 #include "processing/engines/audio_engine.h"
+#include "util/d_string.h"
+#include <cstring>
 
 namespace deluge::gui::menu_item {
 
@@ -87,6 +90,21 @@ deluge::modulation::params::Kind UnpatchedParam::getParamKind() {
 
 uint32_t UnpatchedParam::getParamIndex() {
 	return this->getP();
+}
+
+void UnpatchedParam::renderSubmenuItemTypeForOled(int32_t yPixel) {
+	DEF_STACK_STRING_BUF(paramValue, 10);
+	paramValue.appendInt(getParamValue());
+
+	char padded[12];
+	size_t len = paramValue.size();
+	size_t pad = (len < 3) ? (3 - len) : 0;
+	std::memset(padded, ' ', pad);
+	std::memcpy(padded + pad, paramValue.c_str(), len + 1);
+
+	int32_t startX = getSubmenuItemTypeRenderValueStart();
+	deluge::hid::display::OLED::drawString(padded, startX, yPixel, deluge::hid::display::OLED::oledMainImage[0],
+	                                       OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
 }
 
 // ---------------------------------------

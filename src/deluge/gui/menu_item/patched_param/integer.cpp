@@ -18,11 +18,14 @@
 #include "gui/ui/sound_editor.h"
 #include "gui/views/automation_view.h"
 #include "gui/views/view.h"
+#include "hid/display/oled.h"
 #include "model/clip/clip.h"
 #include "model/song/song.h"
 #include "modulation/automation/auto_param.h"
 #include "modulation/params/param.h"
 #include "modulation/params/param_set.h"
+#include "util/d_string.h"
+#include <cstring>
 
 namespace deluge::gui::menu_item::patched_param {
 void Integer::readCurrentValue() {
@@ -62,6 +65,21 @@ int32_t Integer::getFinalValue() {
 	else {
 		return (uint32_t)this->getValue() * (2147483648 / kMidMenuValue) - 2147483648;
 	}
+}
+
+void Integer::renderSubmenuItemTypeForOled(int32_t yPixel) {
+	DEF_STACK_STRING_BUF(paramValue, 10);
+	paramValue.appendInt(getParamValue());
+
+	char padded[12];
+	size_t len = paramValue.size();
+	size_t pad = (len < 3) ? (3 - len) : 0;
+	std::memset(padded, ' ', pad);
+	std::memcpy(padded + pad, paramValue.c_str(), len + 1);
+
+	int32_t startX = getSubmenuItemTypeRenderValueStart();
+	deluge::hid::display::OLED::drawString(padded, startX, yPixel, deluge::hid::display::OLED::oledMainImage[0],
+	                                       OLED_MAIN_WIDTH_PIXELS, kTextSpacingX, kTextSpacingY);
 }
 
 } // namespace deluge::gui::menu_item::patched_param
