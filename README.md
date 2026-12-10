@@ -12,7 +12,7 @@ This fork stays on the lightweight **v1.1.1** feature base while focusing on thr
 
 * **Performance & Hardware Optimization**: Enables the Renesas RZ/A1L 128 KB PL310 L2 cache (with L1+L2 DMA cache maintenance), bit-exact / aurally identical ARM/NEON vectorization and register-caching across core DSP paths (LP/HP Ladder & SVF filters, parallel filter routing, EQ, Phaser/Chorus/Flanger, Freeverb & reverb send, RMS compressor, time-stretcher, wavefolder/clipping distortion, bitcrushing/SRR, audio mixing, and NE10 FFT), faster SD/XML/PIC/encoder/UI routines, reclaimed internal SRAM, and single-partition LTO + loop compiler optimizations (`-flto-partition=none`, `-fdevirtualize-at-ltrans`, `-fsplit-loops`, `-funswitch-loops`). In real-hardware voice-stress benchmarks, this delivers roughly **+20–25% higher sustained/peak polyphony** compared to official v1.1.1 with identical sound output.
 * **Safety & Bugfix Backports**: Real-time and memory safety fixes (VFP/NEON register preservation in IRQs, DMA/cache/driver concurrency fixes, allocator hardening) plus selected DSP, storage, and USB/MIDI bugfixes backported from upstream Community Firmware 1.2.x / 1.3.x.
-* **Targeted Ergonomics & OLED Display Improvements**: Streamlined playback start behavior and richer at-a-glance status information on OLED units (detailed below).
+* **Targeted Ergonomics, Workflow & OLED Improvements**: Streamlined playback start behavior, richer at-a-glance status information on OLED units, and a curated selection of Community Firmware v1.2.0 workflow features backported without impacting DSP performance (detailed below).
 
 Prebuilt `.bin` binaries are published on the [Releases](https://github.com/OuinOuin74/DelugeFirmware/releases) page.
 
@@ -27,12 +27,19 @@ Prebuilt `.bin` binaries are published on the [Releases](https://github.com/Ouin
 | **`Shift` + `Play`** | **While playing** | **Panic / Kill Switch**: stops playback and **immediately silences all sound** — cuts all active voices (synths, kits, audio tracks) and clears all Delay, ModFX (Chorus / Flanger / Phaser / GrainFX), Stutter, Compressor, and global Reverb buffers. *(Pressing `Play` alone still stops normally and lets FX tails decay naturally.)* |
 | **`◄►` (Horizontal encoder press) + `Play`** | Stopped | Still starts from the current scroll position (preserved for compatibility). |
 | **Top row pad `x = 12` (`y = 7`)** | `Settings > Firmware Version` | Displays a popup with the live filtered **battery / system voltage in `mV`** (next to the built-in diagnostic pads: `x = 13` PIC firmware version, `x = 14` active voices, `x = 15` available internal RAM). |
+| **Hold empty pad + turn `Select`** | Song Grid View | Select the **new clip type** (`Synth`, `Kit`, `MIDI`, `CV`, `Audio`) before releasing the pad instead of immediately creating a Synth clip. Default type & "use last clip type" are configurable under `SETTINGS > DEFAULTS > UI > CLIP TYPE`. *(v1.2.0 backport)* |
+| **`Keyboard`** | Song Grid View | Enters **Performance View** directly (consistent with Song Row View and Arranger View). Pink Grid Mode has been removed. *(v1.2.0 backport)* |
+| **`Shift` + `Name`** | Clip View | **Rename the current clip**. *(v1.2.0 backport)* |
+| **`Shift` + `Velocity` pad (`x = 7, y = 4`)** | Instrument Clip View / Automation View | Enters **Velocity View** to program, insert, and remove note velocities per note row (with fine-tuning via `◄►`, pad selection ramps, quantize, and auditioning). *(v1.2.0 backport)* |
+| **Press `Select`** | Toggle (`ON`/`OFF`) menu items | Toggles the setting **directly without entering the submenu** (rendered as a checkbox on OLED and the last dot on 7-seg). *(v1.2.0 backport)* |
+| **Long-press `Scale`** | Clip / Keyboard / Automation View (in Scale Mode) | Displays the current **root note and scale name** without exiting Scale Mode (vertical encoder click scale popup removed). *(v1.2.0 backport)* |
+| **Horizontal zoom out (`◄►` press + turn)** | Clip View | **Maximum zoom out** is no longer limited to the clip length. *(v1.2.0 backport)* |
 
 ---
 
-## OLED Display Changes
+## OLED Display & UI Changes
 
-*(These visual changes apply to OLED-equipped Deluge units.)*
+*(Visual changes below apply to OLED-equipped Deluge units; toggle dot, Velocity View, clip creation, Performance shortcut, and Arranger optimization also benefit 7-Segment units.)*
 
 ### 1. Song & Arranger View Layout
 Backported from Community Firmware v1.3.0:
@@ -40,8 +47,8 @@ Backported from Community Firmware v1.3.0:
 * **Center**: Current **song name** (or `UNSAVED`), with automatic horizontal scrolling for long titles.
 * **Bottom-left**: Current **root note and scale** name.
 
-### 2. Clip Section / `Unique` Indicator
-Displays **`Section N`** (1-based) or **`Unique`** (for arrangement-only white clips) on the 3rd line of the OLED wherever a clip is shown:
+### 2. Clip Name & Section / `Unique` Indicator
+On the 3rd line of the OLED wherever a clip is shown, displays the clip's **custom name** (set via `Shift` + `Name`) if defined; otherwise automatically falls back to **`Section N`** (1-based) or **`Unique`** (for arrangement-only white clips):
 * **Song View**: while holding a clip pad.
 * **Arranger View**: while holding a clip instance or turning `Select` to cycle through sections / `Unique`.
 * **Clip Views & Keyboard View**: continuously visible inside `Synth`, `Kit`, `Audio`, `MIDI`, and `CV` clips, as well as while browsing presets, MIDI/CV channels, or changing output types.
@@ -55,6 +62,13 @@ Positioned in the **top-left corner**, symmetrical to the metronome + BPM on the
   * **Compact text only** (automatic fallback): Clip views with narrower top margins (`Audio track`, `MIDI channel`).
   * **Automatically hidden**: `CV / gate channel`, Performance edit mode, Settings menus, file/preset browsers, Automation view, Sample Marker editor, and popups — never overlaps existing text.
 * *Hardware note*: Because the Deluge measures system rail voltage rather than using a dedicated coulomb-counting fuel gauge, the percentage is an approximation (roughly ±5–10% depending on cell wear and load such as LED brightness or internal speaker), and true cell percentage cannot be read while externally powered.
+
+### 4. Selected Community Firmware v1.2.0 UI Polish & Optimizations (`1.1.11`)
+* **Inline Menu Rendering**: Toggle (`ON`/`OFF`) checkboxes, submenu `>` arrows, and inline parameter values in OLED menus.
+* **Playback-Friendly OLED Scrolling**: Long scrolling text automatically pauses during playback to reduce visual clutter and OLED refresh overhead.
+* **Popup Stability Fix**: Guards `OLED::popupText()` against out-of-bounds access on very long text strings.
+* **Improved Scale Mode Popups**: Root note + scale name shown on entering Scale Mode, changing root note, or long-pressing `Scale`.
+* **Faster Arranger View Clip Rendering**: Arranger clip pads no longer read note data when rendering (using integer modulo loop boundaries), improving Arranger UI performance.
 
 ---
 
