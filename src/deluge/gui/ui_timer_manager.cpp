@@ -123,6 +123,10 @@ void UITimerManager::routine() {
 					automationView.blinkPadSelectionShortcut();
 					break;
 
+				case TimerName::NOTE_ROW_BLINK:
+					automationView.blinkSelectedNoteRow();
+					break;
+
 				case TimerName::MATRIX_DRIVER:
 					PadLEDs::timerRoutine();
 					break;
@@ -142,7 +146,7 @@ void UITimerManager::routine() {
 
 				case TimerName::DISPLAY_AUTOMATION:
 					if (((getCurrentUI() == &automationView) || (getRootUI() == &automationView))
-					    && !automationView.isOnAutomationOverview()) {
+					    && automationView.inAutomationEditor()) {
 
 						automationView.displayAutomation();
 

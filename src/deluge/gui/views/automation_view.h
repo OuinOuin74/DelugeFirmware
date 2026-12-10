@@ -22,6 +22,7 @@
 #include "hid/button.h"
 #include "model/clip/instrument_clip_minder.h"
 #include "model/mod_controllable/mod_controllable_audio.h"
+#include "model/note/note_row.h"
 #include "modulation/automation/copied_param_automation.h"
 
 class Action;
@@ -49,71 +50,73 @@ class SoundDrum;
 class AutomationView final : public ClipView, public InstrumentClipMinder {
 public:
 	AutomationView();
-	bool opened();
+	bool opened() override;
 	void initializeView();
 	void openedInBackground();
-	void focusRegained();
+	void focusRegained() override;
 
 	// called by ui_timer_manager - might need to revise this routine for automation clip view since it references notes
-	void graphicsRoutine();
+	void graphicsRoutine() override;
 
 	// ui
-	UIType getUIType() { return UIType::AUTOMATION_VIEW; }
+	UIType getUIType() override { return UIType::AUTOMATION_VIEW; }
 	AutomationSubType getAutomationSubType();
 
 	// rendering
+	bool possiblyRefreshAutomationEditorGrid(Clip* clip, deluge::modulation::params::Kind paramKind, int32_t paramID);
 	bool renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
-	                    uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], bool drawUndefinedArea = true);
+	                    uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], bool drawUndefinedArea = true) override;
 	bool renderSidebar(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
-	                   uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth]);
+	                   uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth]) override;
 	void renderDisplay(int32_t knobPosLeft = kNoSelection, int32_t knobPosRight = kNoSelection,
 	                   bool modEncoderAction = false);
 	void displayAutomation(bool padSelected = false, bool updateDisplay = true);
-	bool possiblyRefreshAutomationEditorGrid(Clip* clip, deluge::modulation::params::Kind paramKind, int32_t paramID);
 
 	void renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]) { InstrumentClipMinder::renderOLED(image); }
 
 	// button action
-	ActionResult buttonAction(deluge::hid::Button b, bool on, bool inCardRoutine);
+	ActionResult buttonAction(deluge::hid::Button b, bool on, bool inCardRoutine) override;
 
 	// pad action
-	ActionResult padAction(int32_t x, int32_t y, int32_t velocity);
+	ActionResult padAction(int32_t x, int32_t y, int32_t velocity) override;
 
 	// horizontal encoder action
-	ActionResult horizontalEncoderAction(int32_t offset);
-	uint32_t getMaxLength();
-	uint32_t getMaxZoom();
-	int32_t getNavSysId();
+	ActionResult horizontalEncoderAction(int32_t offset) override;
+	uint32_t getMaxLength() override;
+	uint32_t getMaxZoom() override;
+	[[nodiscard]] int32_t getNavSysId() override;
 	int32_t navSysId;
 
 	// vertical encoder action
 	ActionResult verticalEncoderAction(int32_t offset, bool inCardRoutine);
 	ActionResult scrollVertical(int32_t scrollAmount);
+	void potentiallyVerticalScrollToSelectedDrum(InstrumentClip* clip, Output* output);
 
 	// mod encoder action
-	void modEncoderAction(int32_t whichModEncoder, int32_t offset);
-	void modEncoderButtonAction(uint8_t whichModEncoder, bool on);
+	void modEncoderAction(int32_t whichModEncoder, int32_t offset) override;
+	void modEncoderButtonAction(uint8_t whichModEncoder, bool on) override;
 	CopiedParamAutomation copiedParamAutomation;
 
-	// tempo encoder action
-	void tempoEncoderAction(int8_t offset, bool encoderButtonPressed, bool shiftButtonPressed);
-
 	// Select encoder action
-	void selectEncoderAction(int8_t offset);
+	void selectEncoderAction(int8_t offset) override;
 	void getLastSelectedParamShortcut(Clip* clip);      // public so menu can access it
 	void getLastSelectedParamArrayPosition(Clip* clip); // public so menu can access it
 	bool multiPadPressSelected;                         // public so menu can access it
 
 	// called by melodic_instrument.cpp or kit.cpp
-	void noteRowChanged(InstrumentClip* clip, NoteRow* noteRow);
+	void noteRowChanged(InstrumentClip* clip, NoteRow* noteRow) override;
 
 	// called by playback_handler.cpp
-	void notifyPlaybackBegun();
+	void notifyPlaybackBegun() override;
 
 	// used to identify the UI as a clip UI or not.
-	ClipMinder* toClipMinder() { return getAutomationSubType() == AutomationSubType::ARRANGER ? NULL : this; }
+	ClipMinder* toClipMinder() override { return getAutomationSubType() == AutomationSubType::ARRANGER ? NULL : this; }
 
-	bool isOnAutomationOverview();
+	void setAutomationParamType();
+
+	bool onAutomationOverview();
+	bool inAutomationEditor();
+	bool inNoteEditor();
 
 	bool interpolation;
 	bool interpolationBefore;
@@ -126,21 +129,29 @@ public:
 	                              deluge::modulation::params::Kind paramKind = deluge::modulation::params::Kind::NONE);
 
 	// public so instrument clip view can access it
-	void initParameterSelection();
+	void initParameterSelection(bool updateDisplay = true);
 	bool onArrangerView;
+	bool noteRowFlashOn;
 
 	// public so uiTimerManager can access it
 	void blinkInterpolationShortcut();
 	void blinkPadSelectionShortcut();
+	void blinkSelectedNoteRow(int32_t whichMainRows = 0);
 
 	// public so menu can access it
 	bool onMenuView;
 	UI* previousUI; // previous UI so you can swap back UI after exiting menu
-	int32_t getParameterKnobPos(ModelStackWithAutoParam* modelStack, uint32_t pos);
-	void setKnobIndicatorLevels(ModelStackWithAutoParam* modelStack, int32_t knobPosLeft, int32_t knobPosRight);
+	int32_t getAutomationParameterKnobPos(ModelStackWithAutoParam* modelStack, uint32_t pos);
+	void setAutomationKnobIndicatorLevels(ModelStackWithAutoParam* modelStack, int32_t knobPosLeft,
+	                                      int32_t knobPosRight);
 	void resetInterpolationShortcutBlinking();
 	void resetPadSelectionShortcutBlinking();
-	bool getAffectEntire();
+	void resetSelectedNoteRowBlinking();
+	AutomationParamType automationParamType;
+	bool getAffectEntire() override;
+
+	// public so action logger can access it
+	void resetShortcutBlinking();
 
 private:
 	// button action functions
@@ -159,21 +170,49 @@ private:
 	void handleSelectEncoderButtonAction(bool on);
 	void handleAffectEntireButtonAction(bool on);
 
-	// audition pad action
-	ActionResult handleAuditionPadAction(InstrumentClip* instrumentClip, Output* output, OutputType outputType,
-	                                     int32_t y, int32_t velocity);
-	void auditionPadAction(int32_t velocity, int32_t yDisplay, bool shiftButtonDown);
+	// edit pad action
+	ActionResult handleEditPadAction(ModelStackWithAutoParam* modelStackWithParam,
+	                                 ModelStackWithNoteRow* modelStackWithNoteRow, NoteRow* noteRow, Clip* clip,
+	                                 Output* output, OutputType outputType, int32_t effectiveLength, int32_t x,
+	                                 int32_t y, int32_t velocity, SquareInfo& squareInfo);
+	bool shortcutPadAction(ModelStackWithAutoParam* modelStackWithParam, Clip* clip, Output* output,
+	                       OutputType outputType, int32_t effectiveLength, int32_t x, int32_t y, int32_t velocity,
+	                       int32_t xScroll, int32_t xZoom, SquareInfo& squareInfo);
+	bool toggleAutomationInterpolation();
+	bool toggleVelocityPadSelectionMode(SquareInfo& squareInfo);
+	bool toggleAutomationPadSelectionMode(ModelStackWithAutoParam* modelStackWithParam, int32_t effectiveLength,
+	                                      int32_t xScroll, int32_t xZoom);
+	void handleParameterSelection(Clip* clip, Output* output, OutputType outputType, int32_t xDisplay,
+	                              int32_t yDisplay);
+	void noteEditPadAction(ModelStackWithNoteRow* modelStackWithNoteRow, NoteRow* noteRow, InstrumentClip* clip,
+	                       int32_t x, int32_t y, int32_t velocity, int32_t effectiveLength, SquareInfo& squareInfo);
+	void velocityPadSelectionAction(ModelStackWithNoteRow* modelStackWithNoteRow, InstrumentClip* clip, int32_t x,
+	                                int32_t y, int32_t velocity, SquareInfo& squareInfo);
+	void velocityEditPadAction(ModelStackWithNoteRow* modelStackWithNoteRow, NoteRow* noteRow, InstrumentClip* clip,
+	                           int32_t x, int32_t y, int32_t velocity, int32_t effectiveLength, SquareInfo& squareInfo);
+	int32_t getVelocityFromY(int32_t y);
+	int32_t getYFromVelocity(int32_t velocity);
+	void addNoteWithNewVelocity(int32_t x, int32_t velocity, int32_t newVelocity);
+	void adjustNoteVelocity(ModelStackWithNoteRow* modelStackWithNoteRow, NoteRow* noteRow, int32_t x, int32_t velocity,
+	                        int32_t newVelocity, uint8_t squareType);
+	void setVelocity(ModelStackWithNoteRow* modelStackWithNoteRow, NoteRow* noteRow, int32_t x, int32_t newVelocity);
+	void setVelocityRamp(ModelStackWithNoteRow* modelStackWithNoteRow, NoteRow* noteRow,
+	                     SquareInfo rowSquareInfo[kDisplayWidth], int32_t velocityIncrement);
+	void recordNoteEditPadAction(int32_t x, int32_t velocity);
+	void automationEditPadAction(ModelStackWithAutoParam* modelStackWithParam, Clip* clip, int32_t xDisplay,
+	                             int32_t yDisplay, int32_t velocity, int32_t effectiveLength, int32_t xScroll,
+	                             int32_t xZoom);
+	bool recordAutomationSinglePadPress(int32_t xDisplay, int32_t yDisplay);
 
 	// mute pad action
 	ActionResult handleMutePadAction(ModelStackWithTimelineCounter* modelStackWithTimelineCounter,
 	                                 InstrumentClip* instrumentClip, Output* output, OutputType outputType, int32_t y,
 	                                 int32_t velocity);
 
-	// edit pad action
-	ActionResult handleEditPadAction(ModelStackWithAutoParam* modelStackWithParam, Clip* clip, OutputType outputType,
-	                                 int32_t effectiveLength, int32_t x, int32_t y, int32_t velocity);
-	void editPadAction(ModelStackWithAutoParam* modelStackWithParam, Clip* clip, bool state, uint8_t yDisplay,
-	                   uint8_t xDisplay, int32_t effectiveLength, int32_t xScroll, int32_t xZoom);
+	// audition pad action
+	ActionResult handleAuditionPadAction(InstrumentClip* instrumentClip, Output* output, OutputType outputType,
+	                                     int32_t y, int32_t velocity);
+	void auditionPadAction(int32_t velocity, int32_t yDisplay, bool shiftButtonDown);
 
 	// Automation View Render Functions
 	void performActualRender(RGB image[][kDisplayWidth + kSideBarWidth],
@@ -182,7 +221,8 @@ private:
 	void renderAutomationOverview(ModelStackWithTimelineCounter* modelStackWithTimelineCounter,
 	                              ModelStackWithThreeMainThings* modelStackWithThreeMainThings, Clip* clip,
 	                              OutputType outputType, RGB image[][kDisplayWidth + kSideBarWidth],
-	                              uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t xDisplay);
+	                              uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t xDisplay,
+	                              bool isMIDICVDrum);
 	void renderAutomationEditor(ModelStackWithAutoParam* modelStackWithParam, Clip* clip,
 	                            RGB image[][kDisplayWidth + kSideBarWidth],
 	                            uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t renderWidth,
@@ -193,22 +233,42 @@ private:
 	                            uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t lengthToDisplay,
 	                            int32_t xDisplay, bool isAutomated, int32_t xScroll, int32_t xZoom,
 	                            deluge::modulation::params::Kind kind, bool isBipolar);
-	void renderBipolarSquare(RGB image[][kDisplayWidth + kSideBarWidth],
-	                         uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t xDisplay, int32_t yDisplay,
-	                         bool isAutomated, deluge::modulation::params::Kind kind, int32_t knobPos);
-	void renderUnipolarSquare(RGB image[][kDisplayWidth + kSideBarWidth],
-	                          uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t xDisplay,
-	                          int32_t yDisplay, bool isAutomated, int32_t knobPos);
+	void renderAutomationBipolarSquare(RGB image[][kDisplayWidth + kSideBarWidth],
+	                                   uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t xDisplay,
+	                                   int32_t yDisplay, bool isAutomated, deluge::modulation::params::Kind kind,
+	                                   int32_t knobPos);
+	void renderAutomationUnipolarSquare(RGB image[][kDisplayWidth + kSideBarWidth],
+	                                    uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t xDisplay,
+	                                    int32_t yDisplay, bool isAutomated, int32_t knobPos);
+	void renderNoteEditor(ModelStackWithNoteRow* modelStackWithNoteRow, InstrumentClip* clip,
+	                      RGB image[][kDisplayWidth + kSideBarWidth],
+	                      uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t renderWidth, int32_t xScroll,
+	                      uint32_t xZoom, int32_t effectiveLength, int32_t xDisplay, bool drawUndefinedArea,
+	                      SquareInfo& squareInfo);
+	void renderNoteColumn(ModelStackWithNoteRow* modelStackWithNoteRow, InstrumentClip* clip,
+	                      RGB image[][kDisplayWidth + kSideBarWidth],
+	                      uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t xDisplay, int32_t xScroll,
+	                      int32_t xZoom, SquareInfo& squareInfo);
+	void renderNoteSquare(RGB image[][kDisplayWidth + kSideBarWidth],
+	                      uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t xDisplay, int32_t yDisplay,
+	                      uint8_t squareType, int32_t value);
 	void renderUndefinedArea(int32_t xScroll, uint32_t xZoom, int32_t lengthToDisplay,
 	                         RGB image[][kDisplayWidth + kSideBarWidth],
 	                         uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t imageWidth,
 	                         TimelineView* timelineView, bool tripletsOnHere, int32_t xDisplay);
-	void renderLove(RGB image[][kDisplayWidth + kSideBarWidth], uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth],
-	                int32_t xDisplay);
-	void renderDisplayOLED(Clip* clip, OutputType outputType, int32_t knobPosLeft = kNoSelection,
+	void renderDisplayOLED(Clip* clip, Output* output, OutputType outputType, int32_t knobPosLeft = kNoSelection,
 	                       int32_t knobPosRight = kNoSelection);
-	void renderDisplay7SEG(Clip* clip, OutputType outputType, int32_t knobPosLeft = kNoSelection,
+	void renderAutomationOverviewDisplayOLED(Output* output, OutputType outputType);
+	void renderAutomationEditorDisplayOLED(Clip* clip, OutputType outputType, int32_t knobPosLeft,
+	                                       int32_t knobPosRight);
+	void renderNoteEditorDisplayOLED(InstrumentClip* clip, OutputType outputType, int32_t knobPosLeft,
+	                                 int32_t knobPosRight);
+	void renderDisplay7SEG(Clip* clip, Output* output, OutputType outputType, int32_t knobPosLeft = kNoSelection,
 	                       bool modEncoderAction = false);
+	void renderAutomationOverviewDisplay7SEG(Output* output, OutputType outputType);
+	void renderAutomationEditorDisplay7SEG(Clip* clip, OutputType outputType, int32_t knobPosLeft,
+	                                       bool modEncoderAction);
+	void renderNoteEditorDisplay7SEG(InstrumentClip* clip, OutputType outputType, int32_t knobPosLeft);
 
 	// Enter/Exit Scale Mode
 	void enterScaleMode(uint8_t yDisplay = 255);
@@ -219,10 +279,10 @@ private:
 	                                 int32_t effectiveLength);
 
 	// Mod Encoder Action
-	bool modEncoderActionForSelectedPad(ModelStackWithAutoParam* modelStackWithParam, int32_t whichModEncoder,
-	                                    int32_t offset, int32_t effectiveLength);
-	void modEncoderActionForUnselectedPad(ModelStackWithAutoParam* modelStackWithParam, int32_t whichModEncoder,
-	                                      int32_t offset, int32_t effectiveLength);
+	bool automationModEncoderActionForSelectedPad(ModelStackWithAutoParam* modelStackWithParam, int32_t whichModEncoder,
+	                                              int32_t offset, int32_t effectiveLength);
+	void automationModEncoderActionForUnselectedPad(ModelStackWithAutoParam* modelStackWithParam,
+	                                                int32_t whichModEncoder, int32_t offset, int32_t effectiveLength);
 
 	// Mod Encoder Button Action
 	void copyAutomation(ModelStackWithAutoParam* modelStackWithParam, Clip* clip, int32_t xScroll, int32_t xZoom);
@@ -248,46 +308,45 @@ private:
 	uint32_t getSquareWidth(int32_t square, int32_t effectiveLength, int32_t xScroll, int32_t xZoom);
 	uint32_t getMiddlePosFromSquare(int32_t xDisplay, int32_t effectiveLength, int32_t xScroll, int32_t xZoom);
 
-	void getParameterName(Clip* clip, OutputType outputType, char* parameterName);
+	void getAutomationParameterName(Clip* clip, OutputType outputType, StringBuf& parameterName);
 
-	bool getNodeInterpolation(ModelStackWithAutoParam* modelStack, int32_t pos, bool reversed);
-	void setParameterAutomationValue(ModelStackWithAutoParam* modelStack, int32_t knobPos, int32_t squareStart,
+	bool getAutomationNodeInterpolation(ModelStackWithAutoParam* modelStack, int32_t pos, bool reversed);
+	void setAutomationParameterValue(ModelStackWithAutoParam* modelStack, int32_t knobPos, int32_t squareStart,
 	                                 int32_t xDisplay, int32_t effectiveLength, int32_t xScroll, int32_t xZoom,
 	                                 bool modEncoderAction = false);
-	void updateModPosition(ModelStackWithAutoParam* modelStack, uint32_t squareStart, bool updateDisplay = true,
-	                       bool updateIndicatorLevels = true);
+	void updateAutomationModPosition(ModelStackWithAutoParam* modelStack, uint32_t squareStart,
+	                                 bool updateDisplay = true, bool updateIndicatorLevels = true);
 
-	bool recordSinglePadPress(int32_t xDisplay, int32_t yDisplay);
-	void handleSinglePadPress(ModelStackWithAutoParam* modelStackWithParam, Clip* clip, int32_t xDisplay,
-	                          int32_t yDisplay, int32_t effectiveLength, int32_t xScroll, int32_t xZoom,
-	                          bool shortcutPress = false);
-	bool handleParameterSelection(Clip* clip, OutputType outputType, int32_t xDisplay, int32_t yDisplay);
-	void handleParameterAutomationChange(ModelStackWithAutoParam* modelStackWithParam, Clip* clip,
+	void handleAutomationSinglePadPress(ModelStackWithAutoParam* modelStackWithParam, Clip* clip, int32_t xDisplay,
+	                                    int32_t yDisplay, int32_t effectiveLength, int32_t xScroll, int32_t xZoom);
+	void handleAutomationParameterChange(ModelStackWithAutoParam* modelStackWithParam, Clip* clip,
 	                                     OutputType outputType, int32_t xDisplay, int32_t yDisplay,
 	                                     int32_t effectiveLength, int32_t xScroll, int32_t xZoom);
-	int32_t calculateKnobPosForPadPress(ModelStackWithAutoParam* modelStackWithParam, OutputType outputType,
-	                                    int32_t yDisplay);
-	int32_t calculateKnobPosForMiddlePadPress(deluge::modulation::params::Kind kind, int32_t yDisplay);
-	int32_t calculateKnobPosForSinglePadPress(deluge::modulation::params::Kind kind, int32_t yDisplay);
+	int32_t calculateAutomationKnobPosForPadPress(ModelStackWithAutoParam* modelStackWithParam, OutputType outputType,
+	                                              int32_t yDisplay);
+	int32_t calculateAutomationKnobPosForMiddlePadPress(deluge::modulation::params::Kind kind, int32_t yDisplay);
+	int32_t calculateAutomationKnobPosForSinglePadPress(deluge::modulation::params::Kind kind, int32_t yDisplay);
 
-	void handleMultiPadPress(ModelStackWithAutoParam* modelStackWithParam, Clip* clip, int32_t firstPadX,
-	                         int32_t firstPadY, int32_t secondPadX, int32_t secondPadY, int32_t effectiveLength,
-	                         int32_t xScroll, int32_t xZoom, bool modEncoderAction = false);
-	void renderDisplayForMultiPadPress(ModelStackWithAutoParam* modelStackWithParam, Clip* clip,
+	void handleAutomationMultiPadPress(ModelStackWithAutoParam* modelStackWithParam, Clip* clip, int32_t firstPadX,
+	                                   int32_t firstPadY, int32_t secondPadX, int32_t secondPadY,
 	                                   int32_t effectiveLength, int32_t xScroll, int32_t xZoom,
-	                                   int32_t xDisplay = kNoSelection, bool modEncoderAction = false);
+	                                   bool modEncoderAction = false);
+	void renderAutomationDisplayForMultiPadPress(ModelStackWithAutoParam* modelStackWithParam, Clip* clip,
+	                                             int32_t effectiveLength, int32_t xScroll, int32_t xZoom,
+	                                             int32_t xDisplay = kNoSelection, bool modEncoderAction = false);
 
-	int32_t calculateKnobPosForModEncoderTurn(ModelStackWithAutoParam* modelStackWithParam, int32_t knobPos,
-	                                          int32_t offset);
-	void displayCVErrorMessage();
+	int32_t calculateAutomationKnobPosForModEncoderTurn(ModelStackWithAutoParam* modelStackWithParam, int32_t knobPos,
+	                                                    int32_t offset);
+
 	void blinkShortcuts();
-	void resetShortcutBlinking();
 	void resetParameterShortcutBlinking();
 
 	bool parameterShortcutBlinking;
 
 	bool interpolationShortcutBlinking;
 	bool padSelectionShortcutBlinking;
+
+	bool noteRowBlinking;
 
 	bool padSelectionOn;
 	bool multiPadPressActive;
@@ -297,6 +356,8 @@ private:
 	int32_t rightPadSelectedX;
 	int32_t rightPadSelectedY;
 	int32_t lastPadSelectedKnobPos;
+	int32_t numNotesSelected;
+	int32_t selectedPadPressed;
 
 	bool playbackStopped;
 
@@ -304,6 +365,9 @@ private:
 	void initMIDICCShortcutsForAutomation();
 	uint32_t midiCCShortcutsForAutomation[kDisplayWidth][kDisplayHeight];
 	bool midiCCShortcutsLoaded;
+
+	bool probabilityChanged;
+	uint32_t timeSelectKnobLastReleased;
 };
 
 extern AutomationView automationView;

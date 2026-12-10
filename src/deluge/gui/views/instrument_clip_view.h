@@ -41,6 +41,7 @@ class CopiedNoteRow;
 class ParamNode;
 class ModelStackWithTimelineCounter;
 class ModelStackWithNoteRow;
+class StringBuf;
 
 struct EditPadPress {
 	bool isActive;
@@ -142,16 +143,26 @@ public:
 	void setLedStates();
 	uint32_t getSquareWidth(int32_t square, int32_t effectiveLength);
 	void drawNoteCode(uint8_t yDisplay);
+	void getDrumName(Drum* drum, StringBuf& drumName);
 	void createNewInstrument(OutputType instrumentType);
 	void changeOutputType(OutputType newOutputType);
 	Sound* getSoundForNoteRow(NoteRow* noteRow, ParamManagerForTimeline** getParamManager);
 	ModelStackWithNoteRow* createNoteRowForYDisplay(ModelStackWithTimelineCounter* modelStack, int32_t yDisplay);
 	ModelStackWithNoteRow* getOrCreateNoteRowForYDisplay(ModelStackWithTimelineCounter* modelStack, int32_t yDisplay);
 	void editNoteRowLength(ModelStackWithNoteRow* modelStack, int32_t offset, int32_t yDisplay);
+	void editNoteRepeat(int32_t offset);
+	void editNumEuclideanEvents(ModelStackWithNoteRow* modelStack, int32_t offset, int32_t yDisplay);
+	void rotateNoteRowHorizontally(ModelStackWithNoteRow* modelStack, int32_t offset, int32_t yDisplay,
+	                               bool shouldDisplayDirectionEvenIfNoNoteRow = false);
+	void adjustProbability(int32_t offset);
+	void setRowProbability(int32_t offset);
+	void updateVelocityValue(int32_t& velocityValue, int32_t newVelocity);
+	void displayVelocity(int32_t velocityValue, int32_t velocityChange);
 	void someAuditioningHasEnded(bool recalculateLastAuditionedNoteOnScreen);
 	bool getAffectEntire();
 	void checkIfAllEditPadPressesEnded(bool mayRenderSidebar = true);
 	void endEditPadPress(uint8_t i);
+	void endAllEditPadPresses();
 	void copyAutomation(int32_t whichModEncoder, int32_t navSysId = NAVIGATION_CLIP);
 	void pasteAutomation(int32_t whichModEncoder, int32_t navSysId = NAVIGATION_CLIP);
 	// made these public so they can be accessed by the automation clip view
@@ -187,6 +198,9 @@ public:
 	uint32_t timeHorizontalKnobLastReleased;
 	bool shouldIgnoreVerticalScrollKnobActionIfNotAlsoPressedForThisNotePress;
 	bool shouldIgnoreHorizontalScrollKnobActionIfNotAlsoPressedForThisNotePress;
+	// Because in this case we can assume that if they press a main pad while auditioning, they're not intending to do
+	// that shortcut into the SoundEditor!
+	bool editedAnyPerNoteRowStuffSinceAuditioningBegan;
 	// made these public so they can be accessed by the automation clip view
 
 	// ui
@@ -195,9 +209,6 @@ public:
 private:
 	bool doneAnyNudgingSinceFirstEditPadPress;
 	bool offsettingNudgeNumberDisplay;
-	// Because in this case we can assume that if they press a main pad while auditioning, they're not intending to do
-	// that shortcut into the SoundEditor!
-	bool editedAnyPerNoteRowStuffSinceAuditioningBegan;
 
 	uint8_t flashScaleModeLedErrorCount;
 
@@ -218,8 +229,6 @@ private:
 	                                int32_t* getIndex = NULL);
 	void enterDrumCreator(ModelStackWithNoteRow* modelStack, bool doRecording = false);
 
-	void adjustProbability(int32_t offset);
-	void setRowProbability(int32_t offset);
 	void displayProbability(uint8_t probability, bool prevBase);
 	void copyNotes();
 	void pasteNotes(bool overwriteExisting);
@@ -227,13 +236,8 @@ private:
 
 	void createDrumForAuditionedNoteRow(DrumType drumType);
 	void nudgeNotes(int32_t offset);
-	void editNoteRepeat(int32_t offset);
 
 	bool isRowAuditionedByInstrument(int32_t yDisplay);
-
-	void editNumEuclideanEvents(ModelStackWithNoteRow* modelStack, int32_t offset, int32_t yDisplay);
-	void rotateNoteRowHorizontally(ModelStackWithNoteRow* modelStack, int32_t offset, int32_t yDisplay,
-	                               bool shouldDisplayDirectionEvenIfNoNoteRow = false);
 
 	void quantizeNotes(int32_t offset, int32_t nudgeMode);
 };

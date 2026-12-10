@@ -194,6 +194,116 @@ Error NoteRow::beenCloned(ModelStackWithNoteRow* modelStack, bool shouldFlattenR
 	return error;
 }
 
+// initialize row square info array before we iterate through the note row to store square info
+void NoteRow::initRowSquareInfo(SquareInfo rowSquareInfo[kDisplayWidth], bool anyNotes) {
+	for (int32_t x = 0; x < kDisplayWidth; x++) {
+		initSquareInfo(rowSquareInfo[x], anyNotes, x);
+	}
+}
+
+void NoteRow::initSquareInfo(SquareInfo& squareInfo, bool anyNotes, int32_t x) {
+	if (anyNotes) {
+		squareInfo.squareStartPos = instrumentClipView.getPosFromSquare(x);
+		squareInfo.squareEndPos = instrumentClipView.getPosFromSquare(x + 1);
+	}
+	else {
+		squareInfo.squareStartPos = 0;
+		squareInfo.squareEndPos = 0;
+	}
+	squareInfo.squareType = SQUARE_NO_NOTE;
+	squareInfo.numNotes = 0;
+	squareInfo.averageProbability = 0;
+	squareInfo.averageVelocity = 0;
+	squareInfo.isValid = true;
+}
+
+/// get info about squares for display at current zoom level
+void NoteRow::getRowSquareInfo(int32_t effectiveLength, SquareInfo rowSquareInfo[kDisplayWidth]) {
+	bool anyNotes = notes.getNumElements();
+
+	initRowSquareInfo(rowSquareInfo, anyNotes);
+
+	if (anyNotes) {
+		int32_t lastNoteSquareEndPos = std::min(instrumentClipView.getPosFromSquare(kDisplayWidth), effectiveLength);
+		int32_t lastSquare =
+		    instrumentClipView.getSquareFromPos(lastNoteSquareEndPos - 1, NULL, currentSong->xScroll[NAVIGATION_CLIP]);
+
+		int32_t i = notes.search(lastNoteSquareEndPos, LESS);
+		Note* note = notes.getElement(i);
+
+		for (int32_t x = lastSquare; x >= 0; x--) {
+			addNotesToSquareInfo(effectiveLength, rowSquareInfo[x], i, &note);
+		}
+
+		for (int32_t x = 0; x <= lastSquare; x++) {
+			calculateSquareAverages(rowSquareInfo[x]);
+		}
+	}
+}
+
+/// get info about the notes in this square at current zoom level
+void NoteRow::getSquareInfo(int32_t x, int32_t effectiveLength, SquareInfo& squareInfo) {
+	bool anyNotes = notes.getNumElements();
+
+	initSquareInfo(squareInfo, anyNotes, x);
+
+	if (anyNotes) {
+		if (squareInfo.squareStartPos < effectiveLength) {
+			int32_t i = notes.search(squareInfo.squareEndPos, LESS);
+			Note* note = notes.getElement(i);
+
+			addNotesToSquareInfo(effectiveLength, squareInfo, i, &note);
+			calculateSquareAverages(squareInfo);
+		}
+	}
+}
+
+void NoteRow::addNotesToSquareInfo(int32_t effectiveLength, SquareInfo& squareInfo, int32_t& noteIndex, Note** note) {
+	if (*note && ((*note)->pos >= squareInfo.squareStartPos) && ((*note)->pos < squareInfo.squareEndPos)) {
+		while ((noteIndex >= 0)
+		       && (*note && ((*note)->pos >= squareInfo.squareStartPos) && ((*note)->pos < squareInfo.squareEndPos))) {
+			squareInfo.numNotes += 1;
+
+			if (squareInfo.numNotes == 1 && (*note)->pos == squareInfo.squareStartPos) {
+				squareInfo.squareType = SQUARE_NOTE_HEAD;
+			}
+			else {
+				squareInfo.squareType = SQUARE_BLURRED;
+			}
+
+			squareInfo.averageProbability += (*note)->getProbability();
+			squareInfo.averageVelocity += (*note)->getVelocity();
+
+			noteIndex--;
+			*note = notes.getElement(noteIndex);
+		}
+	}
+	else if ((*note && (*note)->pos < squareInfo.squareStartPos) || (noteIndex == -1)) {
+		bool wrapping = (noteIndex == -1);
+		if (wrapping) {
+			*note = notes.getLast();
+		}
+		int32_t noteEnd = (*note)->pos + (*note)->getLength();
+		if (wrapping) {
+			noteEnd -= effectiveLength;
+		}
+
+		if (noteEnd > squareInfo.squareStartPos) {
+			squareInfo.numNotes += 1;
+			squareInfo.squareType = SQUARE_NOTE_TAIL;
+			squareInfo.averageProbability += (*note)->getProbability();
+			squareInfo.averageVelocity += (*note)->getVelocity();
+		}
+	}
+}
+
+void NoteRow::calculateSquareAverages(SquareInfo& squareInfo) {
+	if (squareInfo.numNotes > 1) {
+		squareInfo.averageProbability = squareInfo.averageProbability / squareInfo.numNotes;
+		squareInfo.averageVelocity = squareInfo.averageVelocity / squareInfo.numNotes;
+	}
+}
+
 uint8_t NoteRow::getSquareType(int32_t squareStart, int32_t squareWidth, Note** firstNote, Note** lastNote,
                                ModelStackWithNoteRow* modelStack, bool allowNoteTails, int32_t desiredNoteLength,
                                Action* action, bool clipCurrentlyPlaying, bool extendPreviousNoteIfPossible) {
@@ -1601,6 +1711,10 @@ Error NoteRow::changeNotesAcrossAllScreens(int32_t editPos, ModelStackWithNoteRo
 			case CORRESPONDING_NOTES_ADJUST_VELOCITY: {
 				int32_t newVelocity = std::clamp<int32_t>(thisNote->getVelocity() + changeValue, 1, 127);
 				thisNote->setVelocity(newVelocity);
+			} break;
+
+			case CORRESPONDING_NOTES_SET_VELOCITY: {
+				thisNote->setVelocity(changeValue);
 			} break;
 
 			case CORRESPONDING_NOTES_SET_PROBABILITY: {
@@ -3568,7 +3682,7 @@ void NoteRow::shiftHorizontally(int32_t amount, ModelStackWithNoteRow* modelStac
 
 			// Special case for MPE only - not even "mono" / Clip-level expression.
 			if (i == paramManager.getExpressionParamSetOffset()) {
-				if (getCurrentUI() != &automationView) { // don't shift MPE if you're in the automation view
+				if (getCurrentUI() != &automationView || automationView.inNoteEditor()) { // don't shift MPE if you're in the automation view
 					((ExpressionParamSet*)summary->paramCollection)
 					    ->shiftHorizontally(modelStackWithParamCollection, amount, effectiveLength);
 				}
@@ -3589,7 +3703,7 @@ void NoteRow::shiftHorizontally(int32_t amount, ModelStackWithNoteRow* modelStac
 
 	// New addition as part of Automation Clip View Implementation
 	// If you are in Automation Clip View, shifting a note row will not shift notes, only NON MPE automations.
-	if (getCurrentUI() != &automationView) {
+	if (getCurrentUI() != &automationView || automationView.inNoteEditor()) {
 
 		notes.shiftHorizontal(amount, effectiveLength);
 	}
@@ -3618,7 +3732,7 @@ void NoteRow::clear(Action* action, ModelStackWithNoteRow* modelStack, bool clea
 
 			// Special case for MPE only - not even "mono" / Clip-level expression.
 			if (i == paramManager.getExpressionParamSetOffset()) {
-				if (getCurrentUI() != &automationView) { // don't clear MPE if you're in the automation view
+				if (getCurrentUI() != &automationView || automationView.inNoteEditor()) { // don't clear MPE if you're in the automation view
 					((ExpressionParamSet*)summary->paramCollection)
 					    ->deleteAllAutomation(action, modelStackWithParamCollection);
 				}
@@ -3637,7 +3751,7 @@ void NoteRow::clear(Action* action, ModelStackWithNoteRow* modelStack, bool clea
 
 	// New addition as part of Automation Clip View Implementation
 	// If you are in Automation Clip View, clearing a kit note row will not clear notes, only NON MPE automations.
-	if (getCurrentUI() != &automationView) {
+	if (getCurrentUI() != &automationView || automationView.inNoteEditor()) {
 
 		stopCurrentlyPlayingNote(modelStack);
 

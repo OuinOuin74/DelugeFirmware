@@ -285,20 +285,25 @@ void InstrumentClipMinder::displayOrLanguageChanged() {
 }
 
 void InstrumentClipMinder::setLedStates() {
-	indicator_leds::setLedState(IndicatorLED::SYNTH, getCurrentOutputType() == OutputType::SYNTH);
-	indicator_leds::setLedState(IndicatorLED::KIT, getCurrentOutputType() == OutputType::KIT);
-	indicator_leds::setLedState(IndicatorLED::MIDI, getCurrentOutputType() == OutputType::MIDI_OUT);
-	indicator_leds::setLedState(IndicatorLED::CV, getCurrentOutputType() == OutputType::CV);
+	OutputType outputType = getCurrentOutputType();
 
-	// cross screen editing doesn't currently work in automation view, so don't light it up
-	if (getCurrentUI() != &automationView) {
-		indicator_leds::setLedState(IndicatorLED::CROSS_SCREEN_EDIT, getCurrentInstrumentClip()->wrapEditing);
+	indicator_leds::setLedState(IndicatorLED::SYNTH, outputType == OutputType::SYNTH);
+	indicator_leds::setLedState(IndicatorLED::KIT, outputType == OutputType::KIT);
+	indicator_leds::setLedState(IndicatorLED::MIDI, outputType == OutputType::MIDI_OUT);
+	indicator_leds::setLedState(IndicatorLED::CV, outputType == OutputType::CV);
+
+	InstrumentClip* clip = getCurrentInstrumentClip();
+
+	bool inAutomationView = ((getCurrentUI() == &automationView) && !automationView.inNoteEditor());
+	if (!inAutomationView) {
+		// only light cross screen led up if you're in the automation view note editor or outside automation view
+		indicator_leds::setLedState(IndicatorLED::CROSS_SCREEN_EDIT, clip->wrapEditing);
 	}
-	indicator_leds::setLedState(IndicatorLED::SCALE_MODE, getCurrentInstrumentClip()->isScaleModeClip());
+	indicator_leds::setLedState(IndicatorLED::SCALE_MODE, clip->isScaleModeClip());
 	indicator_leds::setLedState(IndicatorLED::BACK, false);
 
 #ifdef currentClipStatusButtonX
-	view.drawCurrentClipPad(getCurrentInstrumentClip());
+	view.drawCurrentClipPad(clip);
 #endif
 
 	view.setLedStates();
@@ -401,7 +406,8 @@ ActionResult InstrumentClipMinder::buttonAction(deluge::hid::Button b, bool on, 
 
 			UI* currentUI = getCurrentUI();
 
-			bool clearAutomation = (currentUI == &automationView || !FlashStorage::automationClear);
+			bool inAutomationOnly = (currentUI == &automationView && !automationView.inNoteEditor());
+			bool clearAutomation = (inAutomationOnly || (currentUI != &automationView && !FlashStorage::automationClear));
 
 			getCurrentInstrumentClip()->clear(action, modelStack, clearAutomation);
 
@@ -411,7 +417,7 @@ ActionResult InstrumentClipMinder::buttonAction(deluge::hid::Button b, bool on, 
 			// automations, you will enter Automation Clip View and clear the clip there. If this is enabled, the
 			// message displayed on the OLED screen is adjusted to reflect the nature of what is being cleared
 
-			if (currentUI == &automationView) {
+			if (inAutomationOnly) {
 				display->displayPopup(l10n::get(l10n::String::STRING_FOR_AUTOMATION_CLEARED));
 			}
 			else if (FlashStorage::automationClear) {

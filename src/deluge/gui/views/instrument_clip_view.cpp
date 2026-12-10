@@ -99,6 +99,9 @@ extern "C" {
 
 using namespace deluge::gui;
 
+constexpr uint8_t kVelocityShortcutX = 15;
+constexpr uint8_t kVelocityShortcutY = 1;
+
 InstrumentClipView instrumentClipView{};
 
 InstrumentClipView::InstrumentClipView() {
@@ -1465,14 +1468,30 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
 		// down that audition pad, because if they've done that, they're probably not intending to deliberately go into
 		// the SoundEditor, but might be trying to edit notes. Which they currently can't do...
 		if (velocity && (!isUIModeActive(UI_MODE_AUDITIONING) || !editedAnyPerNoteRowStuffSinceAuditioningBegan)) {
-
-			ActionResult soundEditorResult = soundEditor.potentialShortcutPadAction(x, y, velocity);
-
-			if (soundEditorResult == ActionResult::NOT_DEALT_WITH) {
-				goto doRegularEditPadActionProbably;
+			// Enter Automation View velocity note editor via audition pad + velocity shortcut
+			if (isUIModeActive(UI_MODE_AUDITIONING) && (x == kVelocityShortcutX && y == kVelocityShortcutY)) {
+				Clip* clip = getCurrentClip();
+				// Don't enter if in a kit with affect entire on
+				if (!(clip->output->type == OutputType::KIT && automationView.getAffectEntire())) {
+					if (automationView.inAutomationEditor()) {
+						automationView.initParameterSelection(false);
+					}
+					automationView.automationParamType = AutomationParamType::NOTE_VELOCITY;
+					clip->lastSelectedParamShortcutX = x;
+					clip->lastSelectedParamShortcutY = y;
+					changeRootUI(&automationView);
+				}
+				return ActionResult::DEALT_WITH;
 			}
 			else {
-				return soundEditorResult;
+				ActionResult soundEditorResult = soundEditor.potentialShortcutPadAction(x, y, velocity);
+
+				if (soundEditorResult == ActionResult::NOT_DEALT_WITH) {
+					goto doRegularEditPadActionProbably;
+				}
+				else {
+					return soundEditorResult;
+				}
 			}
 		}
 
@@ -1616,6 +1635,7 @@ uint8_t InstrumentClipView::getEditPadPressXDisplayOnScreen(uint8_t yDisplay) {
 }
 
 void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDisplay, uint32_t xZoom) {
+	RootUI* rootUI = getRootUI();
 
 	uint32_t squareStart = getPosFromSquare(xDisplay);
 
@@ -1760,7 +1780,9 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
 					editPadPresses[i].intendedLength = newLength;
 				}
 				editPadPresses[i].deleteOnDepress = false;
-				uiNeedsRendering(this, 1 << yDisplay, 0);
+				if (rootUI == this) {
+					uiNeedsRendering(this, 1 << yDisplay, 0);
+				}
 
 				if (instrument->type == OutputType::KIT) {
 					setSelectedDrum(noteRow->drum);
@@ -1954,7 +1976,7 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
 				}
 
 				// Might need to re-render row, if it was changed
-				if (squareType == SQUARE_NEW_NOTE || squareType == SQUARE_NOTE_TAIL_MODIFIED) {
+				if (rootUI == this && (squareType == SQUARE_NEW_NOTE || squareType == SQUARE_NOTE_TAIL_MODIFIED)) {
 					uiNeedsRendering(this, whichRowsToReRender, 0);
 				}
 			}
@@ -2002,12 +2024,16 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
 
 				noteRow->clearMPEUpUntilNextNote(modelStackWithNoteRow, squareStart, wrapEditLevel, true);
 
-				uiNeedsRendering(this, 1 << yDisplay, 0);
+				if (rootUI == this) {
+					uiNeedsRendering(this, 1 << yDisplay, 0);
+				}
 			}
 
 			// Or if not deleting...
 			else {
-				instrument->defaultVelocity = velocity;
+				if (rootUI == this) {
+					instrument->defaultVelocity = velocity;
+				}
 			}
 
 			// Close last note nudge action, if there was one - so each such action is for one consistent set of notes
@@ -2052,6 +2078,19 @@ void InstrumentClipView::endEditPadPress(uint8_t i) {
 	}
 }
 
+void InstrumentClipView::endAllEditPadPresses() {
+	for (int32_t i = 0; i < kEditPadPressBufferSize; i++) {
+		if (editPadPresses[i].isActive) {
+			endEditPadPress(i);
+			checkIfAllEditPadPressesEnded(false);
+			// don't reassess audition status if clock is active
+			if (!playbackHandler.isEitherClockActive()) {
+				reassessAuditionStatus(editPadPresses[i].yDisplay);
+			}
+		}
+	}
+}
+
 void InstrumentClipView::checkIfAllEditPadPressesEnded(bool mayRenderSidebar) {
 	if (numEditPadPresses == 0) {
 		view.setModRegion();
@@ -2062,14 +2101,14 @@ void InstrumentClipView::checkIfAllEditPadPressesEnded(bool mayRenderSidebar) {
 }
 
 void InstrumentClipView::adjustVelocity(int32_t velocityChange) {
-
 	int32_t velocityValue = 0;
 
-	Action* action;
-	if (display->haveOLED() || display->hasPopup()) {
+	Action* action = nullptr;
+	bool canAdjust = (display->hasPopup() || getCurrentUI() == &automationView);
+	if (display->haveOLED() || canAdjust) {
 		action = actionLogger.getNewAction(ActionType::NOTE_EDIT, ActionAddition::ALLOWED);
 		if (!action) {
-			return; // Necessary why?
+			return;
 		}
 	}
 
@@ -2089,26 +2128,18 @@ void InstrumentClipView::adjustVelocity(int32_t velocityChange) {
 
 			// Multiple notes in square
 			if (editPadPresses[i].isBlurredSquare) {
-
 				uint32_t velocitySumThisSquare = 0;
 				uint32_t numNotesThisSquare = 0;
 
 				int32_t noteI = noteRow->notes.search(editPadPresses[i].intendedPos, GREATER_OR_EQUAL);
 				Note* note = noteRow->notes.getElement(noteI);
 				while (note && note->pos - editPadPresses[i].intendedPos < editPadPresses[i].intendedLength) {
-					if (display->hasPopup()) {
+					if (canAdjust) {
 						noteRow->changeNotesAcrossAllScreens(note->pos, modelStackWithNoteRow, action,
 						                                     CORRESPONDING_NOTES_ADJUST_VELOCITY, velocityChange);
 					}
 
-					if (velocityValue == 0) {
-						velocityValue = note->getVelocity();
-					}
-					else {
-						if (velocityValue != note->getVelocity()) {
-							velocityValue = 255; // Means "multiple"
-						}
-					}
+					updateVelocityValue(velocityValue, note->getVelocity());
 					numNotesThisSquare++;
 					velocitySumThisSquare += note->getVelocity();
 
@@ -2116,32 +2147,39 @@ void InstrumentClipView::adjustVelocity(int32_t velocityChange) {
 					note = noteRow->notes.getElement(noteI);
 				}
 
-				editPadPresses[i].intendedVelocity =
-				    velocitySumThisSquare / numNotesThisSquare; // Get the average. Ideally we'd have done this when
-				                                                // first selecting the note too, but I didn't
+				if (numNotesThisSquare > 0) {
+					editPadPresses[i].intendedVelocity = velocitySumThisSquare / numNotesThisSquare;
+				}
 			}
 
 			// Only one note in square
 			else {
-				if (display->hasPopup()) {
+				if (canAdjust) {
 					editPadPresses[i].intendedVelocity =
 					    std::clamp<int32_t>((int32_t)editPadPresses[i].intendedVelocity + velocityChange, 1, 127);
 					noteRow->changeNotesAcrossAllScreens(editPadPresses[i].intendedPos, modelStackWithNoteRow, action,
 					                                     CORRESPONDING_NOTES_ADJUST_VELOCITY, velocityChange);
 				}
 
-				if (velocityValue == 0) {
-					velocityValue = editPadPresses[i].intendedVelocity;
-				}
-				else {
-					if (velocityValue != editPadPresses[i].intendedVelocity) {
-						velocityValue = 255; // Means "multiple"
-					}
-				}
+				updateVelocityValue(velocityValue, editPadPresses[i].intendedVelocity);
 			}
 		}
 	}
 
+	displayVelocity(velocityValue, velocityChange);
+	reassessAllAuditionStatus();
+}
+
+void InstrumentClipView::updateVelocityValue(int32_t& velocityValue, int32_t newVelocity) {
+	if (velocityValue == 0) {
+		velocityValue = newVelocity;
+	}
+	else if (velocityValue != newVelocity) {
+		velocityValue = 255; // Means "multiple"
+	}
+}
+
+void InstrumentClipView::displayVelocity(int32_t velocityValue, int32_t velocityChange) {
 	if (velocityValue) {
 		char buffer[22];
 		char const* displayString;
@@ -2152,32 +2190,28 @@ void InstrumentClipView::adjustVelocity(int32_t velocityChange) {
 			else {
 				displayString = deluge::l10n::get(deluge::l10n::String::STRING_FOR_VELOCITY_DECREASED);
 			}
-
-			// Don't bother trying to think of some smart way to update lastVelocityInteractedWith. It'll get updated
-			// when user releases last press.
-		}
-		else {
 			if (display->haveOLED()) {
-				strcpy(buffer, "Velocity: ");
-				intToString(velocityValue, buffer + strlen(buffer));
+				display->popupText(displayString);
 			}
 			else {
-
-				intToString(velocityValue, buffer);
+				display->displayPopup(displayString, 0, true);
 			}
-
-			displayString = buffer;
-			getCurrentInstrument()->defaultVelocity = velocityValue;
-		}
-		if (display->haveOLED()) {
-			display->popupText(displayString);
 		}
 		else {
-			display->displayPopup(displayString, 0, true);
+			getCurrentInstrument()->defaultVelocity = velocityValue;
+			if (getCurrentUI() != &automationView) {
+				if (display->haveOLED()) {
+					strcpy(buffer, "Velocity: ");
+					intToString(velocityValue, buffer + strlen(buffer));
+					display->popupText(buffer);
+				}
+				else {
+					intToString(velocityValue, buffer);
+					display->displayPopup(buffer, 0, true);
+				}
+			}
 		}
 	}
-
-	reassessAllAuditionStatus();
 }
 
 void InstrumentClipView::adjustProbability(int32_t offset) {
@@ -2440,6 +2474,7 @@ void InstrumentClipView::mutePadPress(uint8_t yDisplay) {
 	// We do not want to change the selected Drum if stutter is happening, because the user needs to keep controlling,
 	// and eventually stop stuttering on, their current selected Drum
 	bool wasStuttering = isUIModeActive(UI_MODE_STUTTERING);
+	bool inNoteEditor = getRootUI() == &automationView && automationView.inNoteEditor();
 
 	// Try getting existing NoteRow.
 	ModelStackWithNoteRow* modelStackWithNoteRow = clip->getNoteRowOnScreen(yDisplay, modelStack);
@@ -2450,7 +2485,7 @@ void InstrumentClipView::mutePadPress(uint8_t yDisplay) {
 		// For Kits, get out.
 		if (clip->output->type == OutputType::KIT) {
 fail:
-			if (!wasStuttering) {
+			if (!wasStuttering && !inNoteEditor) {
 				setSelectedDrum(NULL);
 			}
 			return;
@@ -2467,11 +2502,11 @@ fail:
 
 	clip->toggleNoteRowMute(modelStackWithNoteRow);
 
-	if (!wasStuttering && clip->output->type == OutputType::KIT) {
+	if (!wasStuttering && !inNoteEditor && clip->output->type == OutputType::KIT) {
 		setSelectedDrum(noteRow->drum);
 	}
 
-	uiNeedsRendering(this, 0, 1 << yDisplay);
+	uiNeedsRendering(getRootUI(), 0, 1 << yDisplay);
 }
 
 NoteRow* InstrumentClipView::createNewNoteRowForKit(ModelStackWithTimelineCounter* modelStack, int32_t yDisplay,
@@ -3362,7 +3397,9 @@ void InstrumentClipView::setSelectedDrum(Drum* drum, bool shouldRedrawStuff, Kit
 					// if in automation clip view with affect entire disabled
 					// redraw main pads (go back to overview) + sidebar
 					if (currentUI == &automationView && !affectEntire && drumSelectionChanged) {
-						automationView.initParameterSelection();
+						if (!automationView.inNoteEditor()) {
+							automationView.initParameterSelection();
+						}
 						uiNeedsRendering(currentUI);
 					}
 					// if in instrument clip view
@@ -3854,6 +3891,47 @@ void InstrumentClipView::drawNoteCode(uint8_t yDisplay) {
 	}
 	else {
 		drawDrumName(getCurrentInstrumentClip()->getNoteRowOnScreen(yDisplay, currentSong)->drum);
+	}
+}
+
+void InstrumentClipView::getDrumName(Drum* drum, StringBuf& drumName) {
+	if (display->haveOLED()) {
+		if (!drum) {
+			drumName.append("No sound");
+		}
+		else if (drum->type == DrumType::SOUND) {
+			drumName.append(((SoundDrum*)drum)->name.get());
+		}
+		else {
+			if (drum->type == DrumType::GATE) {
+				drumName.append("Gate channel ");
+				drumName.appendInt(((GateDrum*)drum)->channel + 1);
+			}
+			else { // MIDI
+				drumName.append("CH: ");
+				drumName.appendInt(((MIDIDrum*)drum)->channel + 1);
+				drumName.append(" N#: ");
+				drumName.appendInt(((MIDIDrum*)drum)->note);
+				drumName.append("\n");
+
+				char noteLabel[5];
+				noteCodeToString(((MIDIDrum*)drum)->note, noteLabel);
+				drumName.append(noteLabel);
+			}
+		}
+	}
+	else {
+		if (!drum) {
+			drumName.append("NONE");
+		}
+		else if (drum->type != DrumType::SOUND) {
+			char buffer[7];
+			drum->getName(buffer);
+			drumName.append(buffer);
+		}
+		else {
+			drumName.append(((SoundDrum*)drum)->name.get());
+		}
 	}
 }
 
@@ -4756,7 +4834,7 @@ void InstrumentClipView::quantizeNotes(int32_t offset, int32_t nudgeMode) {
 		thisNoteRow->quantize(modelStackWithNoteRow, squareSize, quantizeAmount);
 	}
 
-	uiNeedsRendering(this, rowUpdateMask, 0);
+	uiNeedsRendering(getCurrentUI(), rowUpdateMask, 0);
 
 	if (playbackHandler.isEitherClockActive() && currentClip->isActiveOnOutput()) {
 		currentClip->expectEvent();
@@ -4830,7 +4908,7 @@ void InstrumentClipView::editNoteRepeat(int32_t offset) {
 			D_PRINTLN("did actual note repeat edit");
 		}
 
-		uiNeedsRendering(this, 0xFFFFFFFF, 0);
+		uiNeedsRendering(getCurrentUI(), 0xFFFFFFFF, 0);
 		currentClip->expectEvent();
 	}
 
@@ -5162,9 +5240,18 @@ void InstrumentClipView::graphicsRoutine() {
 
 	uint8_t colours[kDisplayHeight];
 	uint8_t nonMutedColour = clip->getCurrentlyRecordingLinearly() ? 2 : 0;
+
+	int32_t noteRowIndex;
+	NoteRow* noteRow = nullptr;
+	bool inNoteEditor = getRootUI() == &automationView && automationView.inNoteEditor();
+	if (inNoteEditor) {
+		noteRow = clip->getNoteRowOnScreen(lastAuditionedYDisplay, currentSong, &noteRowIndex);
+	}
+
 	for (int32_t yDisplay = 0; yDisplay < kDisplayHeight; yDisplay++) {
-		int32_t noteRowIndex;
-		NoteRow* noteRow = clip->getNoteRowOnScreen(yDisplay, currentSong, &noteRowIndex);
+		if (!inNoteEditor) {
+			noteRow = clip->getNoteRowOnScreen(yDisplay, currentSong, &noteRowIndex);
+		}
 		colours[yDisplay] = (noteRow && noteRow->muted) ? 1 : nonMutedColour;
 
 		if (!reallyNoTickSquare) {
@@ -5558,7 +5645,7 @@ noteRowChanged:
 
 				// Render it
 				if (yDisplay >= 0 && yDisplay < kDisplayHeight) {
-					uiNeedsRendering(this, 1 << yDisplay, 0);
+					uiNeedsRendering(getCurrentUI(), 1 << yDisplay, 0);
 				}
 			}
 		}
@@ -5605,7 +5692,7 @@ void InstrumentClipView::rotateNoteRowHorizontally(ModelStackWithNoteRow* modelS
 
 		// Render change
 		if (yDisplay >= 0 && yDisplay < kDisplayHeight) {
-			uiNeedsRendering(this, 1 << yDisplay, 0);
+			uiNeedsRendering(getCurrentUI(), 1 << yDisplay, 0);
 		}
 
 		// If possible, just modify a previous Action to add this new shift amount to it.
@@ -5799,7 +5886,7 @@ tryScrollingLeft:
 
 	// Render it
 	if (!didScroll && yDisplay >= 0 && yDisplay < kDisplayHeight) {
-		uiNeedsRendering(this, 1 << yDisplay, 0);
+		uiNeedsRendering(getCurrentUI(), 1 << yDisplay, 0);
 	}
 }
 
