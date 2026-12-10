@@ -93,6 +93,7 @@ public:
 	inline void set(RuntimeFeatureSettingType type, uint32_t value) { settings[type].value = value; }
 
 	inline const char* getStartupSong() { return startupSong.get(); }
+	void updateStartupSongFromCurrentSong();
 	void init();
 	void readSettingsFromFile();
 	void writeSettingsToFile();

@@ -466,6 +466,7 @@ cardError:
 	currentSong->dirPath.set(&currentDir);
 
 	if (FlashStorage::defaultStartupSongMode == StartupSongMode::LASTSAVED) {
+		runtimeFeatureSettings.updateStartupSongFromCurrentSong();
 		runtimeFeatureSettings.writeSettingsToFile();
 	}
 	// While we're at it, save MIDI devices if there's anything new to save.

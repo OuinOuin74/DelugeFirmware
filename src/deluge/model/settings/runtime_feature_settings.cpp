@@ -236,6 +236,13 @@ void RuntimeFeatureSettings::readSettingsFromFile() {
 	storageManager.closeFile();
 }
 
+void RuntimeFeatureSettings::updateStartupSongFromCurrentSong() {
+	if (currentSong && !currentSong->name.isEmpty()) {
+		String fullPath = currentSong->getSongFullPath();
+		startupSong.set(&fullPath);
+	}
+}
+
 void RuntimeFeatureSettings::writeSettingsToFile() {
 	f_unlink(RUNTIME_FEATURE_SETTINGS_FILE); // May give error, but no real consequence from that.
 
@@ -244,10 +251,16 @@ void RuntimeFeatureSettings::writeSettingsToFile() {
 		return;
 	}
 
+	if (startupSong.isEmpty()) {
+		updateStartupSongFromCurrentSong();
+	}
+
 	storageManager.writeOpeningTagBeginning(TAG_RUNTIME_FEATURE_SETTINGS);
 	storageManager.writeFirmwareVersion();
 	storageManager.writeEarliestCompatibleFirmwareVersion("4.1.3");
-	storageManager.writeAttribute("startupSong", currentSong->getSongFullPath().get());
+	if (!startupSong.isEmpty()) {
+		storageManager.writeAttribute("startupSong", startupSong.get());
+	}
 	storageManager.writeOpeningTagEnd();
 
 	for (auto& setting : settings) {

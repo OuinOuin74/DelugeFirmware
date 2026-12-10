@@ -6008,6 +6008,7 @@ void Song::setSongFullPath(const char* fullPath) {
 		strncpy(dir, fullPath, fullPathLength - strlen(filename));
 
 		dirPath.set(dir);
+		delete[] dir;
 		name.set(++filename);
 	}
 	else {

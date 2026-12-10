@@ -469,30 +469,42 @@ void setupBlankSong() {
 void setupStartupSong() {
 	auto startupSongMode = FlashStorage::defaultStartupSongMode;
 	auto defaultSongFullPath = "SONGS/DEFAULT.XML";
-	auto filename =
-	    startupSongMode == StartupSongMode::TEMPLATE ? defaultSongFullPath : runtimeFeatureSettings.getStartupSong();
-	String failSafePath;
-	failSafePath.concatenate("SONGS/__STARTUP_OFF_CHECK_");
-	failSafePath.concatenate(replace_char(filename, '/', '_'));
-	if (storageManager.fileExists(failSafePath.get())) {
-		setupBlankSong();
-		String msgReason;
-		msgReason.concatenate("STARTUP OFF, reason: ");
-		msgReason.concatenate(filename);
-		display->displayPopup(msgReason.get());
-		return;
-	}
+
 	switch (startupSongMode) {
 	case StartupSongMode::TEMPLATE: {
 		if (!storageManager.fileExists(defaultSongFullPath)) {
 			setupBlankSong();
 			currentSong->writeTemplateSong(defaultSongFullPath);
+			return;
 		}
 	}
 		[[fallthrough]];
 	case StartupSongMode::LASTOPENED:
 		[[fallthrough]];
 	case StartupSongMode::LASTSAVED: {
+		char const* filename =
+		    startupSongMode == StartupSongMode::TEMPLATE ? defaultSongFullPath : runtimeFeatureSettings.getStartupSong();
+
+		if (!filename || filename[0] == '\0' || !storageManager.fileExists(filename)) {
+			filename = defaultSongFullPath;
+			if (startupSongMode == StartupSongMode::TEMPLATE || !storageManager.fileExists(filename)) {
+				setupBlankSong();
+				return;
+			}
+		}
+
+		String failSafePath;
+		failSafePath.concatenate("SONGS/__STARTUP_OFF_CHECK_");
+		failSafePath.concatenate(replace_char(filename, '/', '_'));
+		if (storageManager.fileExists(failSafePath.get())) {
+			setupBlankSong();
+			String msgReason;
+			msgReason.concatenate("STARTUP OFF, reason: ");
+			msgReason.concatenate(filename);
+			display->displayPopup(msgReason.get());
+			return;
+		}
+
 		FIL f;
 		if (f_open(&f, failSafePath.get(), FA_CREATE_ALWAYS | FA_WRITE) == FR_OK) {
 			f_close(&f);
@@ -501,13 +513,7 @@ void setupStartupSong() {
 			setupBlankSong(); // something wrong creating canary file, failsafe.
 			return;
 		}
-		if (!storageManager.fileExists(filename)) {
-			filename = defaultSongFullPath;
-			if (startupSongMode == StartupSongMode::TEMPLATE || !storageManager.fileExists(filename)) {
-				setupBlankSong();
-				return;
-			}
-		}
+
 		void* songMemory = GeneralMemoryAllocator::get().allocMaxSpeed(sizeof(Song));
 		currentSong = new (songMemory) Song();
 		currentSong->setSongFullPath(filename);
