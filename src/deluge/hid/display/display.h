@@ -18,6 +18,8 @@ enum DisplayPopupType {
 	LOADING,
 	/// Popup shown when editing note or row probability.
 	PROBABILITY,
+	/// Threshold Recording Mode
+	THRESHOLD_RECORDING_MODE,
 	// Note: Add here more popup types
 };
 

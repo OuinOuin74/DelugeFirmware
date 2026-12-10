@@ -18,6 +18,7 @@
 #pragma once
 
 #include "definitions_cxx.hpp"
+#include "dsp/envelope_follower/absolute_value.h"
 #include "dsp/stereo_sample.h"
 
 extern "C" {
@@ -47,7 +48,9 @@ public:
 	SampleRecorder();
 	~SampleRecorder();
 	Error setup(int32_t newNumChannels, AudioInputChannel newMode, bool newKeepingReasons,
-	            bool shouldRecordExtraMargins, AudioRecordingFolder newFolderID, int32_t buttonPressLatency);
+	            bool shouldRecordExtraMargins, AudioRecordingFolder newFolderID, int32_t buttonPressLatency,
+	            RecorderConfig config = {});
+	void setRecordingThreshold(RecorderConfig config);
 	void feedAudio(int32_t* inputAddress, int32_t numSamples, bool applyGain = false);
 	Error cardRoutine();
 	void endSyncedRecording(int32_t buttonLatencyForTempolessRecording);
@@ -99,6 +102,8 @@ public:
 	bool recordingExtraMargins;
 	bool pointerHeldElsewhere;
 	bool capturedTooMuch;
+	bool thresholdRecording = false;
+	uint32_t minThresholdMargin = 0;
 
 	// Most of these are not captured in the case of BALANCED input for AudioClips
 	bool recordingClippedRecently;
@@ -115,6 +120,8 @@ public:
 
 	uint32_t audioDataLengthBytesAsWrittenToFile;
 	uint32_t loopEndSampleAsWrittenToFile;
+
+	float startValueThreshold = 0;
 
 	int32_t* sourcePos;
 
@@ -135,4 +142,5 @@ private:
 	void detachSample();
 	Error truncateFileDownToSize(uint32_t newFileSize);
 	Error writeOneCompletedCluster();
+	AbsValueFollower envelopeFollower{};
 };

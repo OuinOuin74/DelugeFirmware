@@ -38,8 +38,10 @@
 #include "processing/sound/sound_drum.h"
 #include "processing/source.h"
 #include "storage/audio/audio_file_manager.h"
+#include "storage/flash_storage.h"
 #include "storage/multi_range/multisample_range.h"
 #include "storage/storage_manager.h"
+#include <algorithm>
 #include <string.h>
 
 AudioRecorder audioRecorder{};
@@ -68,6 +70,7 @@ bool AudioRecorder::getGreyoutColsAndRows(uint32_t* cols, uint32_t* rows) {
 }
 
 bool AudioRecorder::opened() {
+	updatedRecordingStatus = false;
 
 	actionLogger.deleteAllLogs();
 
@@ -104,6 +107,7 @@ gotError:
 	bool success = setupRecordingToFile(inStereo ? AudioInputChannel::STEREO : AudioInputChannel::LEFT, newNumChannels,
 	                                    AudioRecordingFolder::RECORD);
 	if (success) {
+		updatedRecordingStatus = !recorder->thresholdRecording;
 		soundEditor.setupShortcutBlink(soundEditor.currentSourceIndex, 4, 0);
 		soundEditor.blinkShortcut();
 
@@ -116,7 +120,7 @@ gotError:
 		indicator_leds::blinkLed(IndicatorLED::RECORD, 255, 1);
 		if (display->have7SEG()) {
 			display->setNextTransitionDirection(0);
-			display->setText("REC", false, 255, true);
+			display->setText(updatedRecordingStatus ? "REC" : "WAIT", false, 255, true);
 		}
 	}
 
@@ -128,8 +132,9 @@ gotError:
 }
 
 void AudioRecorder::renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]) {
-	deluge::hid::display::OLED::drawStringCentred("Recording", 19, image[0], OLED_MAIN_WIDTH_PIXELS, kTextBigSpacingX,
-	                                              kTextBigSizeY);
+	char const* currentStatusText = updatedRecordingStatus ? "Recording" : "Waiting";
+	deluge::hid::display::OLED::drawStringCentred(currentStatusText, 19, image[0], OLED_MAIN_WIDTH_PIXELS,
+	                                              kTextBigSpacingX, kTextBigSizeY);
 }
 
 bool AudioRecorder::setupRecordingToFile(AudioInputChannel newMode, int32_t newNumChannels,
@@ -139,7 +144,8 @@ bool AudioRecorder::setupRecordingToFile(AudioInputChannel newMode, int32_t newN
 		FREEZE_WITH_ERROR("E242");
 	}
 
-	recorder = AudioEngine::getNewRecorder(newNumChannels, folderID, newMode, kInternalButtonPressLatency);
+	recorder = AudioEngine::getNewRecorder(newNumChannels, folderID, newMode, false, false, kInternalButtonPressLatency,
+	                                       {.neverUseThreshold = false});
 	if (!recorder) {
 		display->displayError(Error::INSUFFICIENT_RAM);
 		return false;
@@ -222,12 +228,25 @@ void AudioRecorder::process() {
 
 		// Or if recording's ongoing...
 		else {
-
 			if (recorder->recordingClippedRecently) {
 				recorder->recordingClippedRecently = false;
 
 				if (!display->hasPopup()) {
 					display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_CLIPPING_OCCURRED));
+				}
+			}
+			else if (!updatedRecordingStatus && !recorder->thresholdRecording
+			         && (recorder->numSamplesCaptured > recorder->minThresholdMargin)) {
+				updatedRecordingStatus = true;
+				if (display->have7SEG()) {
+					display->setText("REC", false, 255, true);
+				}
+				else {
+					deluge::hid::display::OLED::clearMainImage();
+					deluge::hid::display::OLED::drawStringCentred(
+					    "Recording", 19, deluge::hid::display::OLED::oledMainImage[0], OLED_MAIN_WIDTH_PIXELS,
+					    kTextBigSpacingX, kTextBigSizeY);
+					deluge::hid::display::OLED::sendMainImage();
 				}
 			}
 		}
@@ -271,4 +290,63 @@ ActionResult AudioRecorder::buttonAction(deluge::hid::Button b, bool on, bool in
 bool AudioRecorder::isCurrentlyResampling() {
 	return (recordingSource >= AUDIO_INPUT_CHANNEL_FIRST_INTERNAL_OPTION && recorder
 	        && recorder->status == RECORDER_STATUS_CAPTURING_DATA);
+}
+
+void AudioRecorder::changeThresholdRecordingMode(int8_t offset) {
+	if (display->hasPopupOfType(DisplayPopupType::THRESHOLD_RECORDING_MODE)) {
+		int8_t currentMode = util::to_underlying(FlashStorage::defaultThresholdRecordingMode);
+		int8_t newMode = currentMode;
+		if (offset < 0) {
+			newMode = std::clamp(int8_t(currentMode + offset), kFirstThresholdRecordingMode, currentMode);
+		}
+		else if (offset > 0) {
+			newMode = std::clamp(int8_t(currentMode + offset), currentMode, kLastThresholdRecordingMode);
+		}
+
+		if (newMode != currentMode) {
+			FlashStorage::defaultThresholdRecordingMode = static_cast<ThresholdRecordingMode>(newMode);
+			thresholdRecordingModeChanged = true;
+		}
+	}
+
+	displayThresholdRecordingMode();
+}
+
+void AudioRecorder::displayThresholdRecordingMode() {
+	DEF_STACK_STRING_BUF(popupMsg, 40);
+	if (display->haveOLED()) {
+		popupMsg.append("Threshold: ");
+	}
+
+	switch (FlashStorage::defaultThresholdRecordingMode) {
+	case ThresholdRecordingMode::OFF:
+		popupMsg.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_DISABLED));
+		break;
+
+	case ThresholdRecordingMode::LOW:
+		popupMsg.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_LOW));
+		break;
+
+	case ThresholdRecordingMode::MEDIUM:
+		popupMsg.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_MEDIUM));
+		break;
+
+	case ThresholdRecordingMode::HIGH:
+		popupMsg.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_HIGH));
+		break;
+
+	default:
+		break;
+	}
+
+	display->popupText(popupMsg.c_str(), DisplayPopupType::THRESHOLD_RECORDING_MODE);
+}
+
+void AudioRecorder::saveThresholdRecordingModeIfChanged() {
+	if (thresholdRecordingModeChanged) {
+		thresholdRecordingModeChanged = false;
+		if (!AudioEngine::audioRoutineLocked) {
+			FlashStorage::writeSettings();
+		}
+	}
 }

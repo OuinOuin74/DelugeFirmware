@@ -68,6 +68,7 @@ extern int32_t holdTime;
 
 extern OutputType defaultNewClipType;
 extern bool defaultUseLastClipType;
+extern ThresholdRecordingMode defaultThresholdRecordingMode;
 
 void readSettings();
 void writeSettings();

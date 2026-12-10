@@ -17,6 +17,7 @@
 
 #include "hid/encoders.h"
 #include "definitions_cxx.hpp"
+#include "gui/ui/audio_recorder.h"
 #include "gui/ui/ui.h"
 #include "gui/views/automation_view.h"
 #include "gui/views/instrument_clip_view.h"
@@ -179,6 +180,10 @@ checkResult:
 			case EncoderName::SELECT:
 				if (Buttons::isButtonPressed(deluge::hid::button::CLIP_VIEW)) {
 					PadLEDs::changeRefreshTime(limitedDetentPos);
+				}
+				else if (Buttons::isButtonPressed(deluge::hid::button::RECORD)) {
+					Buttons::recordButtonPressUsedUp = true;
+					audioRecorder.changeThresholdRecordingMode(limitedDetentPos);
 				}
 				else {
 					getCurrentUI()->selectEncoderAction(limitedDetentPos);

@@ -17,6 +17,8 @@
 
 #include "absolute_value.h"
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 
 AbsValueFollower::AbsValueFollower() {
 
@@ -40,13 +42,14 @@ float AbsValueFollower::runEnvelope(float current, float desired, float numSampl
 StereoFloatSample AbsValueFollower::calcApproxRMS(StereoSample* buffer, uint16_t numSamples) {
 	StereoSample* thisSample = buffer;
 	StereoSample* bufferEnd = buffer + numSamples;
-	q31_t l = 0;
-	q31_t r = 0;
+	// 64-bit so that full-scale q31 input can't overflow during live threshold recording or loud VU metering
+	int64_t l = 0;
+	int64_t r = 0;
 	StereoFloatSample logMean;
 
 	do {
-		l += std::abs(thisSample->l);
-		r += std::abs(thisSample->r);
+		l += std::abs(static_cast<int64_t>(thisSample->l));
+		r += std::abs(static_cast<int64_t>(thisSample->r));
 	} while (++thisSample != bufferEnd);
 
 	auto ns = float(numSamples);

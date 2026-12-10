@@ -53,6 +53,13 @@ public:
 
 	void renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]);
 
+	bool updatedRecordingStatus = false;
+	bool thresholdRecordingModeChanged = false;
+
+	void changeThresholdRecordingMode(int8_t offset);
+	void displayThresholdRecordingMode();
+	void saveThresholdRecordingModeIfChanged();
+
 	// ui
 	UIType getUIType() { return UIType::AUDIO_RECORDER; }
 

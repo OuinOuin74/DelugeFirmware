@@ -155,8 +155,13 @@ Error AudioClip::beginLinearRecording(ModelStackWithTimelineCounter* modelStack,
 	bool shouldRecordMarginsNow =
 	    FlashStorage::audioClipRecordMargins && inputChannel < AUDIO_INPUT_CHANNEL_FIRST_INTERNAL_OPTION;
 
+	// Only apply threshold recording to the first tempoless audio clip (#4665)
+	bool tempolessRecording =
+	    currentPlaybackMode->wantsToDoTempolessRecord(modelStack->getTimelineCounter()->getLastProcessedPos());
+
 	recorder = AudioEngine::getNewRecorder(numChannels, AudioRecordingFolder::CLIPS, inputChannel, true,
-	                                       shouldRecordMarginsNow, buttonPressLatency);
+	                                       shouldRecordMarginsNow, buttonPressLatency,
+	                                       {.neverUseThreshold = !tempolessRecording});
 	if (!recorder) {
 		return Error::INSUFFICIENT_RAM;
 	}
@@ -170,8 +175,10 @@ void AudioClip::finishLinearRecording(ModelStackWithTimelineCounter* modelStack,
 		return; // Shouldn't ever happen?
 	}
 
-	// Got to check reachedMaxFileSize here, cos that'll go true a bit before cardRoutine() sets status to ERROR
-	if (recorder->status == RECORDER_STATUS_ABORTED || recorder->reachedMaxFileSize) {
+	// Got to check reachedMaxFileSize here, cos that'll go true a bit before cardRoutine() sets status to ERROR.
+	// Also abort if threshold recording never triggered or captured zero samples (#2808, #4678).
+	if (recorder->status == RECORDER_STATUS_ABORTED || recorder->reachedMaxFileSize || recorder->thresholdRecording
+	    || !recorder->numSamplesCaptured) {
 		abortRecording();
 		return;
 	}

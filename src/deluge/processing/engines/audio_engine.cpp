@@ -1549,7 +1549,8 @@ void slowRoutine() {
 }
 
 SampleRecorder* getNewRecorder(int32_t numChannels, AudioRecordingFolder folderID, AudioInputChannel mode,
-                               bool keepFirstReasons, bool writeLoopPoints, int32_t buttonPressLatency) {
+                               bool keepFirstReasons, bool writeLoopPoints, int32_t buttonPressLatency,
+                               RecorderConfig config) {
 	Error error;
 
 	void* recorderMemory = GeneralMemoryAllocator::get().allocMaxSpeed(sizeof(SampleRecorder));
@@ -1559,7 +1560,8 @@ SampleRecorder* getNewRecorder(int32_t numChannels, AudioRecordingFolder folderI
 
 	SampleRecorder* newRecorder = new (recorderMemory) SampleRecorder();
 
-	error = newRecorder->setup(numChannels, mode, keepFirstReasons, writeLoopPoints, folderID, buttonPressLatency);
+	error =
+	    newRecorder->setup(numChannels, mode, keepFirstReasons, writeLoopPoints, folderID, buttonPressLatency, config);
 	if (error != Error::NONE) {
 		newRecorder->~SampleRecorder();
 		delugeDealloc(recorderMemory);

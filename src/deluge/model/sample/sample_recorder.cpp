@@ -27,6 +27,9 @@
 #include "processing/engines/audio_engine.h"
 #include "storage/audio/audio_file_manager.h"
 #include "storage/cluster/cluster.h"
+#include "storage/flash_storage.h"
+#include <algorithm>
+#include <cstring>
 #include <new>
 
 extern "C" {
@@ -117,8 +120,8 @@ void SampleRecorder::detachSample() {
 }
 
 Error SampleRecorder::setup(int32_t newNumChannels, AudioInputChannel newMode, bool newKeepingReasons,
-                            bool shouldRecordExtraMargins, AudioRecordingFolder newFolderID,
-                            int32_t buttonPressLatency) {
+                            bool shouldRecordExtraMargins, AudioRecordingFolder newFolderID, int32_t buttonPressLatency,
+                            RecorderConfig config) {
 
 	if (!audioFileManager.ensureEnoughMemoryForOneMoreAudioFile()) {
 		return Error::INSUFFICIENT_RAM;
@@ -256,6 +259,8 @@ gotError:
 	int32_t lengthSamples = lengthSec * sample->sampleRate;
 	audioDataLengthBytesAsWrittenToFile = lengthSamples * 3 * recordingNumChannels;
 
+	setRecordingThreshold(config);
+
 	// Riff chunk -------------------------------------------------------
 	writeInt32(&writePos, 0x46464952);                                                               // "RIFF"
 	writeInt32(&writePos, audioDataLengthBytesAsWrittenToFile + sample->audioDataStartPosBytes - 8); // Chunk size
@@ -302,6 +307,47 @@ gotError:
 	writeInt32(&writePos, audioDataLengthBytesAsWrittenToFile); // Chunk size
 
 	return Error::NONE;
+}
+
+void SampleRecorder::setRecordingThreshold(RecorderConfig config) {
+	envelopeFollower.reset();
+
+	// don't use threshold recording if disabled, resampling internal input, or recording synced clips
+	if (config.neverUseThreshold || FlashStorage::defaultThresholdRecordingMode == ThresholdRecordingMode::OFF
+	    || mode >= AUDIO_INPUT_CHANNEL_FIRST_INTERNAL_OPTION) {
+		startValueThreshold = 0;
+		thresholdRecording = false;
+		minThresholdMargin = 0;
+	}
+	else {
+		// max possible sample value = 1 << kBitDepth = 16777216
+		// thresholds determined upstream through iterative testing on different input levels
+		switch (FlashStorage::defaultThresholdRecordingMode) {
+		// used for input sources with low input volume
+		case ThresholdRecordingMode::LOW:
+			startValueThreshold = 11.5;
+			break;
+
+		// used for input sources with medium-high input volume
+		case ThresholdRecordingMode::MEDIUM:
+			startValueThreshold = 14.5;
+			break;
+
+		// used for input sources with high input volume (good for microphones with gain)
+		case ThresholdRecordingMode::HIGH:
+			startValueThreshold = 17.5;
+			break;
+
+		default:
+			startValueThreshold = 0;
+			thresholdRecording = false;
+			minThresholdMargin = 0;
+			return;
+		}
+
+		thresholdRecording = true;
+		minThresholdMargin = std::max<uint32_t>(sample->fileLoopStartSamples, 256);
+	}
 }
 
 // Beware! This could get called during card routine - e.g. if user stopped playback. So we'll just store a changed
@@ -915,6 +961,7 @@ doFinishCapturing:
 				FREEZE_WITH_ERROR("aaaa");
 			}
 
+			int32_t* beginInputNow = inputAddress;
 			int32_t* endInputNow = inputAddress + (numSamplesThisCycle << NUM_MONO_INPUT_CHANNELS_MAGNITUDE);
 
 			char* __restrict__ writePosNow = writePos;
@@ -1042,6 +1089,28 @@ doFinishCapturing:
 			writePos = writePosNow;
 
 			numSamplesCaptured += numSamplesThisCycle;
+
+			if (thresholdRecording) [[unlikely]] {
+				size_t samplesToCopy = minThresholdMargin;
+				StereoFloatSample approxRMSLevel =
+				    envelopeFollower.calcApproxRMS((StereoSample*)beginInputNow, numSamplesThisCycle);
+				if (std::max(approxRMSLevel.l, approxRMSLevel.r) > startValueThreshold) {
+					thresholdRecording = false;
+					samplesToCopy += numSamplesThisCycle;
+				}
+
+				if (numSamplesCaptured > minThresholdMargin) {
+					char* endpos = writePosNow;
+					ptrdiff_t numBytes = samplesToCopy * 3 * recordingNumChannels;
+					char* audioStartPos = endpos - numBytes;
+					char* clusterStartPos = &currentRecordCluster->data[sample->audioDataStartPosBytes];
+					if (audioStartPos > clusterStartPos) {
+						memmove(clusterStartPos, audioStartPos, numBytes);
+						writePos = clusterStartPos + numBytes;
+						numSamplesCaptured = samplesToCopy;
+					}
+				}
+			}
 		}
 
 		numSamplesBeenRunning += numSamplesThisCycle;
@@ -1069,29 +1138,35 @@ void SampleRecorder::endSyncedRecording(int32_t buttonLatencyForTempolessRecordi
 	}
 #endif
 
-	int32_t numMoreSamplesTilEndLoopPoint =
-	    numSamplesExtraToCaptureAtEndSyncingWise - buttonLatencyForTempolessRecording;
-	int32_t numMoreSamplesToCapture = numMoreSamplesTilEndLoopPoint;
+	if (!thresholdRecording && numSamplesCaptured) {
+		int32_t numMoreSamplesTilEndLoopPoint =
+		    numSamplesExtraToCaptureAtEndSyncingWise - buttonLatencyForTempolessRecording;
+		int32_t numMoreSamplesToCapture = numMoreSamplesTilEndLoopPoint;
 
-	D_PRINTLN("buttonLatencyForTempolessRecording:  %d", buttonLatencyForTempolessRecording);
+		D_PRINTLN("buttonLatencyForTempolessRecording:  %d", buttonLatencyForTempolessRecording);
 
-	if (recordingExtraMargins) {
-		numMoreSamplesToCapture += kAudioClipMarginSizePostEnd; // Means we also have an audioClip
-	}
-
-	uint32_t loopEndPointSamples = numSamplesCaptured + numMoreSamplesTilEndLoopPoint;
-
-	totalSampleLengthNowKnown(numSamplesCaptured + numMoreSamplesToCapture, loopEndPointSamples);
-
-	if (numMoreSamplesToCapture <= 0) {
-		if (numMoreSamplesToCapture < 0) {
-			capturedTooMuch = true;
-			D_PRINTLN("captured too much.");
+		if (recordingExtraMargins) {
+			numMoreSamplesToCapture += kAudioClipMarginSizePostEnd; // Means we also have an audioClip
 		}
-		finishCapturing();
+
+		uint32_t loopEndPointSamples = numSamplesCaptured + numMoreSamplesTilEndLoopPoint;
+
+		totalSampleLengthNowKnown(numSamplesCaptured + numMoreSamplesToCapture, loopEndPointSamples);
+
+		if (numMoreSamplesToCapture <= 0) {
+			if (numMoreSamplesToCapture < 0) {
+				capturedTooMuch = true;
+				D_PRINTLN("captured too much.");
+			}
+			finishCapturing();
+		}
+		else {
+			status = RECORDER_STATUS_CAPTURING_DATA_WAITING_TO_STOP;
+		}
 	}
 	else {
-		status = RECORDER_STATUS_CAPTURING_DATA_WAITING_TO_STOP;
+		// if we haven't triggered threshold or captured any samples, abort cleanly
+		abort();
 	}
 }
 
