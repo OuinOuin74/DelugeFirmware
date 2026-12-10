@@ -507,6 +507,9 @@ void SoundEditor::handlePotentialParamMenuChange(deluge::hid::Button b, bool on,
 }
 
 void SoundEditor::goUpOneLevel() {
+	if (getCurrentMenuItem() == &firmwareVersionMenu) {
+		firmwareVersionMenu.stopDiagnosticPad();
+	}
 	do {
 		if (navigationDepth == 0) {
 			exitCompletely();
@@ -527,6 +530,7 @@ void SoundEditor::goUpOneLevel() {
 }
 
 void SoundEditor::exitCompletely() {
+	firmwareVersionMenu.stopDiagnosticPad();
 	if (inSettingsMenu()) {
 		// First, save settings
 
@@ -1143,8 +1147,6 @@ getOut:
 	return ActionResult::DEALT_WITH;
 }
 
-extern uint16_t batteryMV;
-
 ActionResult SoundEditor::padAction(int32_t x, int32_t y, int32_t on) {
 	if (sdRoutineLock) {
 		return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
@@ -1191,40 +1193,19 @@ ActionResult SoundEditor::padAction(int32_t x, int32_t y, int32_t on) {
 		}
 	}
 
+	// Firmware version diagnostic shortcuts: stay visible and update live while held
+	if (currentUIMode == UI_MODE_NONE && getCurrentMenuItem() == &firmwareVersionMenu && y == 7 && x >= 12 && x <= 15) {
+		if (on) {
+			firmwareVersionMenu.startDiagnosticPad(x);
+		}
+		else {
+			firmwareVersionMenu.stopDiagnosticPad(x);
+		}
+		return ActionResult::DEALT_WITH;
+	}
+
 	// Otherwise...
 	if (currentUIMode == UI_MODE_NONE && on) {
-		if (getCurrentMenuItem() == &firmwareVersionMenu && y == 7) {
-			char buffer[12] = {0};
-
-			// Read available internal memory
-			if (x == 15) {
-				auto& region = GeneralMemoryAllocator::get().regions[MEMORY_REGION_INTERNAL];
-				intToString(region.end - region.start, buffer);
-				display->displayPopup(buffer);
-				return ActionResult::DEALT_WITH;
-			}
-
-			// Read active voices
-			else if (x == 14) {
-				intToString(AudioEngine::activeVoices.getNumElements(), buffer);
-				display->displayPopup(buffer);
-				return ActionResult::DEALT_WITH;
-			}
-
-			else if (x == 13) {
-				intToString(picFirmwareVersion, buffer);
-				display->displayPopup(buffer);
-				return ActionResult::DEALT_WITH;
-			}
-
-			else if (x == 12) {
-				intToString(batteryMV, buffer);
-				strcat(buffer, " mV");
-				display->displayPopup(buffer);
-				return ActionResult::DEALT_WITH;
-			}
-		}
-
 		// used in performanceSessionView to ignore pad presses when you just exited soundEditor
 		// with a padAction
 		if (rootUI == &performanceSessionView) {

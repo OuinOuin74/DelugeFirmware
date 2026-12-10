@@ -919,6 +919,10 @@ PLACE_SDRAM_DATA Language english{
         {STRING_FOR_DEFAULT_CLIP_TYPE, "Clip Type"},
         {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "New Clip Type"},
         {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "Use Last Clip Type"},
+
+        {STRING_FOR_RESET_MIX_FX, "Reset Mix & FX"},
+        {STRING_FOR_RESET_OTHER, "Reset other"},
+        {STRING_FOR_RESET_DONE, "Reset done"},
     },
 };
 } // namespace deluge::l10n::built_in

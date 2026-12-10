@@ -22,6 +22,7 @@
 #include "gui/menu_item/audio_compressor/compressor_values.h"
 #include "gui/menu_item/bend_range/main.h"
 #include "gui/menu_item/bend_range/per_finger.h"
+#include "gui/menu_item/clip/reset.h"
 #include "gui/menu_item/colour.h"
 #include "gui/menu_item/cv/selection.h"
 #include "gui/menu_item/cv/submenu.h"
@@ -1232,6 +1233,9 @@ Submenu soundFXMenu{
     },
 };
 
+clip::ResetSettings resetMixFXMenu{STRING_FOR_RESET_MIX_FX, clip::ResetScope::MIX_AND_FX};
+clip::ResetSettings resetOtherMenu{STRING_FOR_RESET_OTHER, clip::ResetScope::OTHER};
+
 menu_item::Submenu soundEditorRootMenu{
     STRING_FOR_SOUND,
     {
@@ -1254,6 +1258,8 @@ menu_item::Submenu soundEditorRootMenu{
         &drumBendRangeMenu,
         &patchCablesMenu,
         &sequenceDirectionMenu,
+        &resetMixFXMenu,
+        &resetOtherMenu,
     },
 };
 
@@ -1268,6 +1274,7 @@ menu_item::Submenu soundEditorRootMenuMIDIOrCV{
         &bendMenu,
         &midiMPEMenu,
         &sequenceDirectionMenu,
+        &resetOtherMenu,
     },
 };
 
@@ -1283,6 +1290,8 @@ menu_item::Submenu soundEditorRootMenuAudioClip{
         &audioClipSampleMenu,
         &audioClipAttackMenu,
         &priorityMenu,
+        &resetMixFXMenu,
+        &resetOtherMenu,
     },
 };
 
@@ -1323,6 +1332,7 @@ menu_item::Submenu soundEditorRootMenuKitGlobalFX{
         &globalFiltersMenu,
         &globalFXMenu,
         &globalSidechainMenu,
+        &resetMixFXMenu,
     },
 };
 

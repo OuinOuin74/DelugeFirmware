@@ -26,12 +26,16 @@ class Version final : public MenuItem {
 public:
 	using MenuItem::MenuItem;
 
-	void drawPixelsForOled() {
+	void drawPixelsForOled() override {
 		deluge::hid::display::OLED::drawStringCentredShrinkIfNecessary(
 		    kFirmwareVersionString, 22, deluge::hid::display::OLED::oledMainImage[0], OLED_MAIN_WIDTH_PIXELS, 18, 20);
 	}
 
-	void beginSession(MenuItem* navigatedBackwardFrom) override { drawValue(); }
+	void beginSession(MenuItem* navigatedBackwardFrom) override {
+		activeDiagnosticPadX_ = -1;
+		lastDiagnosticText_[0] = '\0';
+		drawValue();
+	}
 
 	void drawValue() {
 		if (display->have7SEG()) {
@@ -42,5 +46,15 @@ public:
 			static_cast<hid::display::SevenSegment*>(display)->disableLowercase();
 		}
 	}
+
+	void startDiagnosticPad(int32_t x);
+	void stopDiagnosticPad(int32_t x = -1);
+	ActionResult timerCallback() override;
+
+private:
+	void updateDiagnosticPopup(bool force);
+
+	int8_t activeDiagnosticPadX_{-1};
+	char lastDiagnosticText_[20]{};
 };
 } // namespace deluge::gui::menu_item::firmware
