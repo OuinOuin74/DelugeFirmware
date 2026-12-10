@@ -12,7 +12,7 @@ This fork stays on the lightweight **v1.1.1** feature base while focusing on thr
 
 * **Performance & Hardware Optimization**: Enables the Renesas RZ/A1L 128 KB PL310 L2 cache (with L1+L2 DMA cache maintenance), bit-exact / aurally identical ARM/NEON vectorization and register-caching across core DSP paths (LP/HP Ladder & SVF filters, parallel filter routing, EQ, Phaser/Chorus/Flanger, Freeverb & reverb send, RMS compressor, time-stretcher, wavefolder/clipping distortion, bitcrushing/SRR, audio mixing, and NE10 FFT), faster SD/XML/PIC/encoder/UI routines, reclaimed internal SRAM, and single-partition LTO + loop compiler optimizations (`-flto-partition=none`, `-fdevirtualize-at-ltrans`, `-fsplit-loops`, `-funswitch-loops`). In real-hardware voice-stress benchmarks, this delivers roughly **+20–25% higher sustained/peak polyphony** compared to official v1.1.1 with identical sound output.
 * **Safety & Bugfix Backports**: Real-time and memory safety fixes (VFP/NEON register preservation in IRQs, DMA/cache/driver concurrency fixes, allocator hardening) plus selected DSP, storage, and USB/MIDI bugfixes backported from upstream Community Firmware 1.2.x / 1.3.x.
-* **Targeted Ergonomics, Workflow & OLED Improvements**: Streamlined playback start behavior, richer at-a-glance status information on OLED units, and a curated selection of Community Firmware v1.2.0 workflow features backported without impacting DSP performance (detailed below).
+* **Targeted Ergonomics, Workflow & OLED Improvements**: Streamlined playback start behavior, richer at-a-glance status information on OLED units, and a curated selection of Community Firmware v1.2.0 / v1.3.0 workflow features backported without impacting DSP performance (detailed below).
 
 Prebuilt `.bin` binaries are published on the [Releases](https://github.com/OuinOuin74/DelugeFirmware/releases) page.
 
@@ -27,6 +27,7 @@ Prebuilt `.bin` binaries are published on the [Releases](https://github.com/Ouin
 | **`Shift` + `Play`** | **While playing** | **Panic / Kill Switch**: stops playback and **immediately silences all sound** — cuts all active voices (synths, kits, audio tracks) and clears all Delay, ModFX (Chorus / Flanger / Phaser / GrainFX), Stutter, Compressor, and global Reverb buffers. *(Pressing `Play` alone still stops normally and lets FX tails decay naturally.)* |
 | **`◄►` (Horizontal encoder press) + `Play`** | Stopped | Still starts from the current scroll position (preserved for compatibility). |
 | **Top row pad `x = 12` (`y = 7`)** | `Settings > Firmware Version` | Displays a popup with the live filtered **battery / system voltage in `mV`** (next to the built-in diagnostic pads: `x = 13` PIC firmware version, `x = 14` active voices, `x = 15` available internal RAM). |
+| **Hold `Record` + turn `Select`** | Any view | View and change the global **Threshold Recording** mode (`DISABLED` / `LOW` / `MEDIUM` / `HIGH`), saved to Flash ROM on release. Also accessible under `SETTINGS > RECORDING > THRESHOLD RECORDING (THRE) > MODE`. *(v1.3.0 backport)* |
 | **Hold empty pad + turn `Select`** | Song Grid View | Select the **new clip type** (`Synth`, `Kit`, `MIDI`, `CV`, `Audio`) before releasing the pad instead of immediately creating a Synth clip. Default type & "use last clip type" are configurable under `SETTINGS > DEFAULTS > UI > CLIP TYPE`. *(v1.2.0 backport)* |
 | **`Keyboard`** | Song Grid View | Enters **Performance View** directly (consistent with Song Row View and Arranger View). Pink Grid Mode has been removed. *(v1.2.0 backport)* |
 | **`Shift` + `Name` pad (`x = 11, y = 5`)** | Clip View (Synth / MIDI / CV, or Kit with `Affect Entire` on) | **Rename the current clip**. *(Without `Affect Entire` in a Kit, still renames the selected drum row.)* *(v1.2.0 backport)* |
@@ -37,9 +38,9 @@ Prebuilt `.bin` binaries are published on the [Releases](https://github.com/Ouin
 
 ---
 
-## OLED Display & UI Changes
+## OLED Display, Recording & UI Changes
 
-*(Visual changes below apply to OLED-equipped Deluge units; toggle dot, Velocity View, clip creation, Performance shortcut, and Arranger optimization also benefit 7-Segment units.)*
+*(Visual OLED changes below apply to OLED-equipped Deluge units; Threshold Recording, toggle dot, Velocity View, clip creation, Performance shortcut, and Arranger optimization also benefit 7-Segment units.)*
 
 ### 1. Song & Arranger View Layout
 Backported from Community Firmware v1.3.0:
@@ -69,6 +70,12 @@ Positioned in the **top-left corner**, symmetrical to the metronome + BPM on the
 * **Popup Stability Fix**: Guards `OLED::popupText()` against out-of-bounds access on very long text strings.
 * **Improved Scale Mode Popups**: Root note + scale name shown on entering Scale Mode, changing root note, or long-pressing `Scale`.
 * **Faster Arranger View Clip Rendering**: Arranger clip pads no longer read note data when rendering (using integer modulo loop boundaries), improving Arranger UI performance.
+
+### 5. Threshold Recording (`1.1.13`, v1.3.0 Backport + Follow-Up Fixes)
+* **Global Setting (Flash ROM)**: `SETTINGS > RECORDING > THRESHOLD RECORDING (THRE) > MODE` (`DISABLED` / `LOW` / `MEDIUM` / `HIGH`), persisted in FlashStorage (no Song XML changes — full v1.1.1 XML compatibility).
+* **Quick Shortcut**: Hold **`Record` + turn `Select`** from any view to view or change the global mode directly (persisted to Flash ROM on `Record` release).
+* **Behavior**: When enabled, external audio recording (Line In / Microphone) waits (`Waiting` / `WAIT`) until the input signal exceeds the chosen threshold before starting (`Recording` / `REC`), preserving attack transients via a rolling pre-roll buffer (≥ 256 samples).
+* **Scope**: Applies only to external audio recorded to **Kit rows** and the **first tempoless Audio Clip** (setting song tempo from the moment audio crosses the threshold until recording stops). Synced audio clips and internal resampling are unaffected. Includes upstream 1.3.x fixes for rolling pre-roll margin accuracy, non-tempoless clip exclusion, and 64-bit RMS overflow protection.
 
 ---
 
