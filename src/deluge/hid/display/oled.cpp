@@ -31,6 +31,7 @@
 #include "processing/engines/audio_engine.h"
 #include "util/cfunctions.h"
 #include "util/d_string.h"
+#include <algorithm>
 #include <string.h>
 #include <string_view>
 
@@ -58,8 +59,9 @@ uint8_t OLED::oledMainPopupImage[OLED_MAIN_HEIGHT_PIXELS >> 3][OLED_MAIN_WIDTH_P
 
 uint8_t (*OLED::oledCurrentImage)[OLED_MAIN_WIDTH_PIXELS] __attribute__((aligned(CACHE_LINE_SIZE))) = oledMainImage;
 
-int32_t workingAnimationCount;
-char const* workingAnimationText; // NULL means animation not active
+static int32_t workingAnimationCount = 0;
+static bool workingAnimationStarted = false;
+static bool workingAnimationLoading = false;
 
 int32_t sideScrollerDirection; // 0 means none active
 
@@ -719,7 +721,7 @@ void OLED::updateBatteryDisplayIfNeeded() {
 		return;
 	}
 	UI* currentUI = getCurrentUI();
-	if (batteryIndicatorYPos < 0 || permanentPopupPresent || workingAnimationText != nullptr
+	if (batteryIndicatorYPos < 0 || permanentPopupPresent || workingAnimationCount != 0
 	    || (currentUI && currentUI->oledShowsUIUnderneath)) {
 		return;
 	}
@@ -738,7 +740,7 @@ int32_t popupMaxX;
 int32_t popupMinY;
 int32_t popupMaxY;
 
-void OLED::setupPopup(int32_t width, int32_t height) {
+void OLED::setupPopup(int32_t width, int32_t height, int32_t minX, int32_t minY, bool drawBorder) {
 	if (height > OLED_MAIN_HEIGHT_PIXELS) {
 		height = OLED_MAIN_HEIGHT_PIXELS;
 	}
@@ -746,11 +748,23 @@ void OLED::setupPopup(int32_t width, int32_t height) {
 	oledPopupWidth = width;
 	popupHeight = height;
 
-	popupMinX = (OLED_MAIN_WIDTH_PIXELS - oledPopupWidth) >> 1;
-	popupMaxX = OLED_MAIN_WIDTH_PIXELS - popupMinX;
+	if (minX >= 0) {
+		popupMinX = std::clamp<int32_t>(minX, 0, OLED_MAIN_WIDTH_PIXELS - 1);
+		popupMaxX = std::min<int32_t>(popupMinX + oledPopupWidth - 1, OLED_MAIN_WIDTH_PIXELS - 1);
+	}
+	else {
+		popupMinX = (OLED_MAIN_WIDTH_PIXELS - oledPopupWidth) >> 1;
+		popupMaxX = OLED_MAIN_WIDTH_PIXELS - popupMinX;
+	}
 
-	popupMinY = (OLED_MAIN_HEIGHT_PIXELS - popupHeight) >> 1;
-	popupMaxY = OLED_MAIN_HEIGHT_PIXELS - popupMinY;
+	if (minY >= 0) {
+		popupMinY = std::clamp<int32_t>(minY, OLED_MAIN_TOPMOST_PIXEL, OLED_MAIN_HEIGHT_PIXELS - 1);
+		popupMaxY = std::min<int32_t>(popupMinY + popupHeight - 1, OLED_MAIN_HEIGHT_PIXELS - 1);
+	}
+	else {
+		popupMinY = (OLED_MAIN_HEIGHT_PIXELS - popupHeight) >> 1;
+		popupMaxY = OLED_MAIN_HEIGHT_PIXELS - popupMinY;
+	}
 
 	if (popupMinY < OLED_MAIN_TOPMOST_PIXEL) {
 		popupMinY = OLED_MAIN_TOPMOST_PIXEL;
@@ -758,16 +772,24 @@ void OLED::setupPopup(int32_t width, int32_t height) {
 	if (popupMaxY > OLED_MAIN_HEIGHT_PIXELS - 1) {
 		popupMaxY = OLED_MAIN_HEIGHT_PIXELS - 1;
 	}
-
-	// Clear the popup's area, not including the rectangle we're about to draw
-	int32_t popupFirstRow = (popupMinY + 1) >> 3;
-	int32_t popupLastRow = (popupMaxY - 1) >> 3;
-
-	for (int32_t row = popupFirstRow; row <= popupLastRow; row++) {
-		memset(&oledMainPopupImage[row][popupMinX + 1], 0, popupMaxX - popupMinX - 1);
+	if (popupMaxX > OLED_MAIN_WIDTH_PIXELS - 1) {
+		popupMaxX = OLED_MAIN_WIDTH_PIXELS - 1;
 	}
 
-	drawRectangle(popupMinX, popupMinY, popupMaxX, popupMaxY, oledMainPopupImage);
+	if (drawBorder) {
+		// Clear the popup's area, not including the rectangle we're about to draw
+		int32_t popupFirstRow = (popupMinY + 1) >> 3;
+		int32_t popupLastRow = (popupMaxY - 1) >> 3;
+
+		for (int32_t row = popupFirstRow; row <= popupLastRow; row++) {
+			memset(&oledMainPopupImage[row][popupMinX + 1], 0, popupMaxX - popupMinX - 1);
+		}
+
+		drawRectangle(popupMinX, popupMinY, popupMaxX, popupMaxY, oledMainPopupImage);
+	}
+	else {
+		clearAreaExact(popupMinX, popupMinY, popupMaxX, popupMaxY, oledMainPopupImage);
+	}
 }
 
 int32_t consoleMaxX;
@@ -870,7 +892,10 @@ void OLED::removePopup() {
 
 	oledPopupWidth = 0;
 	popupType = DisplayPopupType::NONE;
-	workingAnimationText = NULL;
+	if (workingAnimationCount) {
+		workingAnimationCount = 0;
+		uiTimerManager.unsetTimer(TimerName::LOADING_ANIMATION);
+	}
 	uiTimerManager.unsetTimer(TimerName::DISPLAY);
 	sendMainImage();
 }
@@ -1075,6 +1100,10 @@ void OLED::drawPermanentPopupLookingText(char const* text) {
 }
 
 void OLED::popupText(char const* text, bool persistent, DisplayPopupType type) {
+	if (workingAnimationCount) {
+		workingAnimationCount = 0;
+		uiTimerManager.unsetTimer(TimerName::LOADING_ANIMATION);
+	}
 
 	TextLineBreakdown textLineBreakdown;
 	textLineBreakdown.maxCharsPerLine = 19;
@@ -1115,36 +1144,111 @@ void OLED::popupText(char const* text, bool persistent, DisplayPopupType type) {
 	}
 }
 
-void updateWorkingAnimation() {
-	String textNow;
-	Error error = textNow.set(workingAnimationText);
-	if (error != Error::NONE) {
-		return;
+// Draws a cyclic procedural animation in the upper-right corner on the popup layer while loading or saving
+static void updateWorkingAnimation() {
+	constexpr int32_t w1 = 5;    // spacing between rectangles
+	constexpr int32_t w2 = 5;    // width of animated portion of rectangle
+	constexpr int32_t h = 8;     // height of rectangle
+	int32_t offset = w2 - 2;     // causes shifting lines to overlap by 2 pixels
+
+	constexpr int32_t x_max = OLED_MAIN_WIDTH_PIXELS - 1;
+	constexpr int32_t x_min = x_max - (w1 + w2 * 2);
+	constexpr int32_t x2 = x_max - w2;
+	constexpr int32_t y1 = OLED_MAIN_TOPMOST_PIXEL + 2;
+	constexpr int32_t y2 = y1 + h - 1;
+	constexpr int32_t popupX = x_min - 1;
+	constexpr int32_t popupY = OLED_MAIN_TOPMOST_PIXEL;
+	constexpr int32_t popupWidth = x_max - popupX + 1;
+	constexpr int32_t popupHeight = (y2 + 1) - popupY + 1;
+
+	if (!workingAnimationStarted) {
+		workingAnimationStarted = true;
+		OLED::setupPopup(popupWidth, popupHeight, popupX, popupY, false);
+		popupType = DisplayPopupType::LOADING;
+		uiTimerManager.unsetTimer(TimerName::DISPLAY);
 	}
 
-	char buffer[4];
-	buffer[3] = 0;
+	int32_t h2 = 0;
+	// position of left side of starting stack that will be shifted over
+	int32_t x_pos2 = workingAnimationLoading ? (x2 - workingAnimationCount + 1) : (x_min + 1 + workingAnimationCount);
+	constexpr int32_t t_reset = w1 + w2 + (h - 2) * (w2 - 2);
 
-	for (int32_t i = 0; i < 3; i++) {
-		buffer[i] = (i <= workingAnimationCount) ? '.' : ' ';
+	if (workingAnimationCount == 1) {
+		// clear space and draw outer borders that will not change during the animation
+		OLED::clearAreaExact(popupX, popupY, x_max, y2 + 1, OLED::oledMainPopupImage);
+		OLED::drawRectangle(x_min, y1, x_max, y2, OLED::oledMainPopupImage);
+		OLED::clearAreaExact(x_min + w2 + 1, popupY, x_max - w2 - 1, y2 + 1, OLED::oledMainPopupImage);
+		h2 = h - 2; // fills starting rectangle on first frame
+	}
+	else {
+		h2 = std::min((workingAnimationCount + 2) / offset, h - 2);
 	}
 
-	error = textNow.concatenate(buffer);
-	OLED::popupText(textNow.get(), true, DisplayPopupType::LOADING);
+	// clears the animated area gradually on subsequent loops
+	OLED::clearAreaExact(x_min + 1, y1 + 1, x_max - 1, y1 + h2, OLED::oledMainPopupImage);
+	if (!workingAnimationLoading) {
+		offset *= -1;
+	}
+	for (int32_t i = 0; i < h2; i++) {
+		int32_t x_pos = x_pos2 + i * offset; // staggered shifting lines
+		// backfilling lines from top to bottom
+		if (workingAnimationLoading && x_pos < x_min) {
+			OLED::drawHorizontalLine(y1 + 1 + i, x2, x_max - 1, OLED::oledMainPopupImage);
+		}
+		if (!workingAnimationLoading && x_pos > x2) {
+			OLED::drawHorizontalLine(y1 + 1 + i, x_min + 1, x_min + w2, OLED::oledMainPopupImage);
+		}
+		x_pos = std::clamp(x_pos, x_min + 1, x2);
+		OLED::drawHorizontalLine(y1 + 1 + i, x_pos, x_pos + w2 - 1, OLED::oledMainPopupImage);
+	}
+
+	if (workingAnimationCount == t_reset) {
+		// completed cycle: draw final backfill line and pause briefly before restarting
+		workingAnimationCount = 1;
+		if (workingAnimationLoading) {
+			OLED::drawHorizontalLine(y2 - 1, x2, x_max - 1, OLED::oledMainPopupImage);
+		}
+		else {
+			OLED::drawHorizontalLine(y2 - 1, x_min + 1, x_min + w2, OLED::oledMainPopupImage);
+		}
+		uiTimerManager.setTimer(TimerName::LOADING_ANIMATION, 350);
+	}
+	else {
+		if (workingAnimationCount == 1) {
+			uiTimerManager.setTimer(TimerName::LOADING_ANIMATION, 350);
+		}
+		else {
+			uiTimerManager.setTimer(TimerName::LOADING_ANIMATION, 70);
+		}
+	}
+
+	OLED::sendMainImage();
 }
 
 void OLED::displayWorkingAnimation(char const* word) {
-	workingAnimationText = word;
-	workingAnimationCount = 0;
+	workingAnimationLoading = (word != nullptr && !strcmp(word, "Loading"));
+	if (workingAnimationCount) {
+		uiTimerManager.unsetTimer(TimerName::LOADING_ANIMATION);
+	}
+	workingAnimationCount = 1;
+	workingAnimationStarted = false;
 	updateWorkingAnimation();
+}
+
+void OLED::workingAnimationTimerRoutine() {
+	if (workingAnimationCount && isPopupPresentOfType(DisplayPopupType::LOADING)) {
+		workingAnimationCount++;
+		updateWorkingAnimation();
+	}
 }
 
 void OLED::removeWorkingAnimation() {
 	if (hasPopupOfType(DisplayPopupType::LOADING)) {
 		removePopup();
 	}
-	else if (workingAnimationText) {
-		workingAnimationText = NULL;
+	if (workingAnimationCount) {
+		uiTimerManager.unsetTimer(TimerName::LOADING_ANIMATION);
+		workingAnimationCount = 0;
 	}
 }
 
@@ -1306,15 +1410,7 @@ void OLED::stopScrollingAnimation() {
 }
 
 void OLED::timerRoutine() {
-
-	if (workingAnimationText) {
-		workingAnimationCount = (workingAnimationCount + 1) & 3;
-		updateWorkingAnimation();
-	}
-
-	else {
-		removePopup();
-	}
+	removePopup();
 }
 
 void OLED::scrollingAndBlinkingTimerEvent() {

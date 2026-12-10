@@ -71,7 +71,7 @@ public:
 
 	static void sendMainImage();
 
-	static void setupPopup(int32_t width, int32_t height);
+	static void setupPopup(int32_t width, int32_t height, int32_t minX = -1, int32_t minY = -1, bool drawBorder = true);
 	static void removePopup();
 	static void popupText(char const* text, bool persistent = false, DisplayPopupType type = DisplayPopupType::GENERAL);
 	static bool isPopupPresent();
@@ -79,6 +79,7 @@ public:
 	static bool isPermanentPopupPresent();
 
 	static void displayWorkingAnimation(char const* word);
+	static void workingAnimationTimerRoutine();
 
 	static int32_t setupConsole(int32_t height);
 	static void drawConsoleTopLine();

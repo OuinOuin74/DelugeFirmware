@@ -168,7 +168,7 @@ void LoadSongUI::enterKeyPress() {
 
 void LoadSongUI::displayArmedPopup() {
 	display->removeWorkingAnimation();
-	display->popupText("Song will begin...");
+	display->popupText("Song will begin...", DisplayPopupType::LOADING);
 }
 
 char loopsRemainingText[] = "Loops remaining: xxxxxxxxxxx";
@@ -177,7 +177,7 @@ void LoadSongUI::displayLoopsRemainingPopup() {
 	if (currentUIMode == UI_MODE_LOADING_SONG_UNESSENTIAL_SAMPLES_ARMED) {
 		display->removeWorkingAnimation();
 		intToString(session.numRepeatsTilLaunch, &loopsRemainingText[17]);
-		display->popupText(loopsRemainingText);
+		display->popupText(loopsRemainingText, DisplayPopupType::LOADING);
 	}
 }
 
@@ -397,7 +397,7 @@ gotErrorAfterCreatingSong:
 		else {
 			display->removeWorkingAnimation();
 			if (display->haveOLED()) {
-				display->popupText("Loading complete");
+				display->popupText("Loading complete", DisplayPopupType::LOADING);
 			}
 			else {
 				display->setText("DONE", false, 255, true, NULL, false, true);

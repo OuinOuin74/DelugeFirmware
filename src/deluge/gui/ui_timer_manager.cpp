@@ -102,6 +102,12 @@ void UITimerManager::routine() {
 
 					break;
 
+				case TimerName::LOADING_ANIMATION:
+					if (display->haveOLED()) {
+						deluge::hid::display::OLED::workingAnimationTimerRoutine();
+					}
+					break;
+
 				case TimerName::LED_BLINK:
 				case TimerName::LED_BLINK_TYPE_1:
 					indicator_leds::ledBlinkTimeout(i - util::to_underlying(TimerName::LED_BLINK));
