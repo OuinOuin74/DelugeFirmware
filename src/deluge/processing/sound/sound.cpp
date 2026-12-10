@@ -107,6 +107,7 @@ Sound::Sound() : patcher(&patchableInfoForSound) {
 	modulatorCents[1] = 0;
 
 	transpose = 0;
+	cents = 0;
 	modFXType = ModFXType::NONE;
 
 	oscillatorSync = false;
@@ -720,6 +721,10 @@ Error Sound::readTagFromFile(char const* tagName, ParamManagerForTimeline* param
 	else if (!strcmp(tagName, "transpose")) {
 		transpose = storageManager.readTagOrAttributeValueInt();
 		storageManager.exitTag("transpose");
+	}
+	else if (!strcmp(tagName, "cents")) {
+		cents = storageManager.readTagOrAttributeValueInt();
+		storageManager.exitTag("cents");
 	}
 
 	else if (!strcmp(tagName, "noiseVolume")) {
@@ -2865,6 +2870,7 @@ void Sound::ensureParamPresetValueWithoutKnobIsZeroWithMinimalDetails(ParamManag
 
 void Sound::doneReadingFromFile() {
 	calculateEffectiveVolume();
+	recalculateFineTuner();
 
 	for (int32_t s = 0; s < kNumSources; s++) {
 		sources[s].doneReadingFromFile(this);
@@ -2876,6 +2882,15 @@ void Sound::doneReadingFromFile() {
 	for (int32_t m = 0; m < kNumModulators; m++) {
 		recalculateModulatorTransposer(m, NULL);
 	}
+}
+
+void Sound::setCents(int8_t newCents) {
+	cents = newCents;
+	recalculateFineTuner();
+}
+
+void Sound::recalculateFineTuner() {
+	fineTuner.setup((int32_t)cents * 42949672);
 }
 
 bool Sound::hasAnyVoices(bool resetTimeEntered) {
@@ -3948,6 +3963,9 @@ void Sound::writeToFile(bool savingSong, ParamManager* paramManager, Arpeggiator
 
 	if (transpose != 0) {
 		storageManager.writeAttribute("transpose", transpose);
+	}
+	if (cents != 0) {
+		storageManager.writeAttribute("cents", cents);
 	}
 
 	ModControllableAudio::writeAttributesToFile();

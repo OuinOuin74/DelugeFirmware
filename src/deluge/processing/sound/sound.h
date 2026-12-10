@@ -95,6 +95,8 @@ public:
 	uint8_t maxVoiceCount{8};
 
 	int16_t transpose;
+	int8_t cents;
+	PhaseIncrementFineTuner fineTuner;
 
 	uint8_t numUnison;
 	int8_t unisonDetune;
@@ -207,6 +209,7 @@ public:
 	virtual bool isDrum() { return false; }
 	void setupAsSample(ParamManagerForTimeline* paramManager);
 	void recalculateAllVoicePhaseIncrements(ModelStackWithSoundFlags* modelStack);
+	void setCents(int8_t newCents);
 	Error loadAllAudioFiles(bool mayActuallyReadFiles);
 	bool envelopeHasSustainCurrently(int32_t e, ParamManagerForTimeline* paramManager);
 	bool envelopeHasSustainEver(int32_t e, ParamManagerForTimeline* paramManager);
@@ -275,6 +278,7 @@ public:
 
 private:
 	uint32_t getGlobalLFOPhaseIncrement();
+	void recalculateFineTuner();
 	void recalculateModulatorTransposer(uint8_t m, ModelStackWithSoundFlags* modelStack);
 	void setupUnisonDetuners(ModelStackWithSoundFlags* modelStack);
 	void setupUnisonStereoSpread();

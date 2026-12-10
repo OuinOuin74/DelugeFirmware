@@ -15,45 +15,33 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 #pragma once
-#include "gui/menu_item/integer.h"
-#include "gui/menu_item/menu_item_with_cc_learning.h"
-#include "gui/menu_item/patched_param.h"
+#include "gui/menu_item/transpose.h"
 #include "gui/ui/sound_editor.h"
-#include "menu_item_with_cc_learning.h"
 #include "model/model_stack.h"
 #include "processing/sound/sound.h"
 
 namespace deluge::gui::menu_item {
-class MasterTranspose final : public Integer, public PatchedParam {
+class MasterTranspose final : public Transpose {
 public:
-	using Integer::Integer;
-	void readCurrentValue() override { this->setValue(soundEditor.currentSound->transpose); }
+	MasterTranspose(l10n::String newName, l10n::String title)
+	    : Transpose(newName, title, deluge::modulation::params::LOCAL_PITCH_ADJUST) {}
+
+	void readCurrentValue() override {
+		this->setValue((int32_t)soundEditor.currentSound->transpose * 100 + soundEditor.currentSound->cents);
+	}
+
 	void writeCurrentValue() override {
-		soundEditor.currentSound->transpose = this->getValue();
+		int32_t currentValue = this->getValue() + 25600;
+
+		int32_t semitones = (currentValue + 50) / 100;
+		int32_t cents = currentValue - semitones * 100;
+
+		soundEditor.currentSound->transpose = semitones - 256;
+		soundEditor.currentSound->setCents(cents);
+
 		char modelStackMemory[MODEL_STACK_MAX_SIZE];
 		ModelStackWithSoundFlags* modelStack = soundEditor.getCurrentModelStack(modelStackMemory)->addSoundFlags();
 		soundEditor.currentSound->recalculateAllVoicePhaseIncrements(modelStack);
 	}
-	MenuItem* selectButtonPress() override { return PatchedParam::selectButtonPress(); }
-	uint8_t shouldDrawDotOnName() override { return PatchedParam::shouldDrawDotOnName(); }
-	uint32_t getParamIndex() override { return deluge::modulation::params::LOCAL_PITCH_ADJUST; }
-	uint8_t getP() override { return deluge::modulation::params::LOCAL_PITCH_ADJUST; }
-	uint8_t shouldBlinkPatchingSourceShortcut(PatchSource s, uint8_t* colour) override {
-		return PatchedParam::shouldBlinkPatchingSourceShortcut(s, colour);
-	}
-	MenuItem* patchingSourceShortcutPress(PatchSource s, bool previousPressStillActive = false) override {
-		return PatchedParam::patchingSourceShortcutPress(s, previousPressStillActive);
-	}
-
-	void drawValue() override { display->setTextAsNumber(this->getValue(), shouldDrawDotOnName()); }
-
-	void unlearnAction() override { MenuItemWithCCLearning::unlearnAction(); }
-	bool allowsLearnMode() override { return MenuItemWithCCLearning::allowsLearnMode(); }
-	void learnKnob(MIDIDevice* fromDevice, int32_t whichKnob, int32_t modKnobMode, int32_t midiChannel) override {
-		MenuItemWithCCLearning::learnKnob(fromDevice, whichKnob, modKnobMode, midiChannel);
-	};
-
-	[[nodiscard]] int32_t getMinValue() const override { return -96; }
-	[[nodiscard]] int32_t getMaxValue() const override { return 96; }
 };
 } // namespace deluge::gui::menu_item
