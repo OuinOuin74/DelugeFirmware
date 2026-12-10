@@ -20,6 +20,7 @@
 #include "definitions_cxx.hpp"
 #include "drivers/dmac/dmac.h"
 #include "drivers/pic/pic.h"
+#include "gui/ui/ui.h"
 #include "gui/ui_timer_manager.h"
 #include "hid/display/display.h"
 #include "hid/display/oled.h"
@@ -632,7 +633,8 @@ void OLED::drawScreenTitle(std::string_view title) {
 }
 
 void OLED::drawBatteryIndicator(int32_t yPos, int32_t maxRightX, bool clearArea) {
-	if (maxRightX <= 0) {
+	UI* currentUI = getCurrentUI();
+	if (maxRightX <= 0 || (currentUI && currentUI->oledShowsUIUnderneath)) {
 		batteryIndicatorYPos = -1;
 		batteryIndicatorMaxX = 0;
 		return;
@@ -716,7 +718,9 @@ void OLED::updateBatteryDisplayIfNeeded() {
 	if (!refreshBatteryState()) {
 		return;
 	}
-	if (batteryIndicatorYPos < 0 || permanentPopupPresent || workingAnimationText != nullptr) {
+	UI* currentUI = getCurrentUI();
+	if (batteryIndicatorYPos < 0 || permanentPopupPresent || workingAnimationText != nullptr
+	    || (currentUI && currentUI->oledShowsUIUnderneath)) {
 		return;
 	}
 	drawBatteryIndicator(batteryIndicatorYPos, batteryIndicatorMaxX, true);
