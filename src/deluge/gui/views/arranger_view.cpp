@@ -1528,6 +1528,11 @@ getItFromSection:
 				}
 
 				if (x == xPressed && y == yPressedEffective) {
+					// if a section clip instance was changed to an arrangement only clip instance,
+					// the clip itself is created on pad release
+					if (lastInteractedSection == 255 && !lastInteractedClipInstance->clip) {
+						createNewClipForClipInstance(output, lastInteractedClipInstance);
+					}
 
 					// If no action to perform...
 					if (!actionOnDepress || (int32_t)(AudioEngine::audioSampleTimer - pressTime) >= kShortPressTime) {
@@ -2275,37 +2280,26 @@ squareStartPosSet:
 					} while (instanceEnd > squareStartPos && squareEnd < renderWidth
 					         && searchTerms[squareEnd] - 1 == i);
 
-					// Draw either the blank, non-existent Clip if this Instance doesn't have one...
-					if (!clipInstance->clip) {
-						for (auto* it = &image[xDisplay]; it != &image[xDisplay] + (squareEnd - xDisplay); it++) {
-							*it = colours::black;
+					// Draw clip tails and loop points without reading note data
+					for (int32_t square = xDisplay; square < squareEnd; square++) {
+						if (!clipInstance->clip) {
+							// Can happen for a newly created white clip before it is entered
+							image[square] = colour.dim(7);
 						}
-					}
+						else {
+							int32_t relativeSquarePos =
+							    (square == 0 ? farLeftPos : squareEndPos[square - 1]) - clipInstance->pos;
+							int32_t loopLength = clipInstance->clip->loopLength;
+							bool isLoopStart = (loopLength > 0) && (relativeSquarePos % loopLength == 0);
 
-					// Or the real Clip - for all squares in the Instance
-					else {
-						ModelStackWithTimelineCounter* modelStackWithTimelineCounter =
-						    modelStack->addTimelineCounter(clipInstance->clip);
-						bool success = clipInstance->clip->renderAsSingleRow(
-						    modelStackWithTimelineCounter, this, farLeftPos - clipInstance->pos, xZoom, image,
-						    occupancyMask, false, 0, 2147483647, xDisplay, squareEnd, false, true);
-
-						if (!success) {
-							return false;
-						}
-					}
-
-					uint32_t averageBrightnessSection = (uint32_t)colour.r + colour.g + colour.b;
-					uint32_t sectionColour[3];
-					for (int i = 0; i < 3; ++i) {
-						sectionColour[i] = uint32_t{colour[i]} * 140 + averageBrightnessSection * 280;
-					}
-
-					// Mix the colours for all the squares
-					for (int32_t reworkSquare = xDisplay; reworkSquare < squareEnd; reworkSquare++) {
-						RGB& imageColor = image[reworkSquare];
-						for (int i = 0; i < 3; ++i) {
-							imageColor[i] = (uint32_t{imageColor[i]} * 525 + sectionColour[i]) >> 13;
+							if (isLoopStart) {
+								image[square] =
+								    clipInstance->clip->isArrangementOnlyClip() ? colour.dim(3) : colour.dim(4);
+							}
+							else {
+								image[square] = clipInstance->clip->isArrangementOnlyClip() ? colour.dim(7)
+								                                                            : colour.forBlur().dim(3);
+							}
 						}
 					}
 
