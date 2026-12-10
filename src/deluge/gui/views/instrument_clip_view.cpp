@@ -99,9 +99,6 @@ extern "C" {
 
 using namespace deluge::gui;
 
-constexpr uint8_t kVelocityShortcutX = 15;
-constexpr uint8_t kVelocityShortcutY = 1;
-
 InstrumentClipView instrumentClipView{};
 
 InstrumentClipView::InstrumentClipView() {
@@ -1483,7 +1480,7 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
 		// the SoundEditor, but might be trying to edit notes. Which they currently can't do...
 		if (velocity && (!isUIModeActive(UI_MODE_AUDITIONING) || !editedAnyPerNoteRowStuffSinceAuditioningBegan)) {
 			// Enter Automation View velocity note editor via audition pad + velocity shortcut
-			if (isUIModeActive(UI_MODE_AUDITIONING) && (x == kVelocityShortcutX && y == kVelocityShortcutY)) {
+			if (isUIModeActive(UI_MODE_AUDITIONING) && automationView.isNoteVelocityEditorShortcut(x, y)) {
 				Clip* clip = getCurrentClip();
 				// Don't enter if in a kit with affect entire on
 				if (!(clip->output->type == OutputType::KIT && automationView.getAffectEntire())) {

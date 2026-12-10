@@ -153,6 +153,8 @@ public:
 	// public so action logger can access it
 	void resetShortcutBlinking();
 
+	bool isNoteVelocityEditorShortcut(int32_t x, int32_t y);
+
 private:
 	// button action functions
 	void handleSessionButtonAction(Clip* clip, bool on);
