@@ -39,7 +39,7 @@ public:
 		auto current_value = this->getValue<SampleRepeatMode>();
 
 		// If affect-entire button held, do whole kit
-		if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR && soundEditor.editingKit()) {
+		if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR && soundEditor.editingKitRow()) {
 
 			Kit* kit = getCurrentKit();
 
@@ -55,7 +55,7 @@ public:
 					}
 					else if (source->repeatMode == SampleRepeatMode::STRETCH) {
 						soundDrum->unassignAllVoices();
-						soundEditor.currentSource->sampleControls.pitchAndSpeedAreIndependent = false;
+						source->sampleControls.pitchAndSpeedAreIndependent = false;
 					}
 
 					source->repeatMode = current_value;

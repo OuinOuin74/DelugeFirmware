@@ -78,6 +78,7 @@ public:
 	ActionResult horizontalEncoderAction(int32_t offset);
 	void scrollFinished();
 	bool editingKit();
+	bool editingKitRow();
 
 	ActionResult timerCallback() override;
 	void setupShortcutBlink(int32_t x, int32_t y, int32_t frequency);

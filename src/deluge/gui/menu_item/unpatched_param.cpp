@@ -22,11 +22,14 @@
 #include "hid/display/oled.h"
 #include "model/clip/clip.h"
 #include "model/clip/instrument_clip.h"
+#include "model/instrument/kit.h"
 #include "model/model_stack.h"
+#include "model/note/note_row.h"
 #include "model/song/song.h"
 #include "modulation/params/param.h"
 #include "modulation/params/param_set.h"
 #include "processing/engines/audio_engine.h"
+#include "processing/sound/sound_drum.h"
 #include "util/d_string.h"
 #include <cstring>
 
@@ -48,7 +51,26 @@ void UnpatchedParam::writeCurrentValue() {
 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
 	ModelStackWithAutoParam* modelStackWithParam = getModelStack(modelStackMemory);
 	int32_t value = getFinalValue();
-	modelStackWithParam->autoParam->setCurrentValueInResponseToUserInput(value, modelStackWithParam);
+
+	// If affect-entire button held, do whole kit
+	if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR && soundEditor.editingKitRow()) {
+		Kit* kit = getCurrentKit();
+		for (Drum* thisDrum = kit->firstDrum; thisDrum != nullptr; thisDrum = thisDrum->next) {
+			if (thisDrum->type == DrumType::SOUND) {
+				auto* soundDrum = static_cast<SoundDrum*>(thisDrum);
+				char modelStackMemoryForSoundDrum[MODEL_STACK_MAX_SIZE];
+				if (auto* ms = getModelStackFromSoundDrum(modelStackMemoryForSoundDrum, soundDrum)) {
+					ModelStackWithAutoParam* modelStackForSoundDrum = ms->getUnpatchedAutoParamFromId(getP());
+					modelStackForSoundDrum->autoParam->setCurrentValueInResponseToUserInput(value,
+					                                                                        modelStackForSoundDrum);
+				}
+			}
+		}
+	}
+	// Or, the normal case of just one sound
+	else {
+		modelStackWithParam->autoParam->setCurrentValueInResponseToUserInput(value, modelStackWithParam);
+	}
 
 	// send midi follow feedback
 	int32_t knobPos = modelStackWithParam->paramCollection->paramValueToKnobPos(value, modelStackWithParam);

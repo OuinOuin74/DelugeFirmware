@@ -19,8 +19,12 @@
 #include "gui/l10n/l10n.h"
 #include "gui/menu_item/selection.h"
 #include "gui/ui/sound_editor.h"
+#include "model/drum/drum.h"
+#include "model/instrument/kit.h"
 #include "model/mod_controllable/mod_controllable_audio.h"
+#include "model/song/song.h"
 #include "processing/sound/sound.h"
+#include "processing/sound/sound_drum.h"
 #include "util/misc.h"
 
 namespace deluge::gui::menu_item::filter {
@@ -30,8 +34,28 @@ public:
 	void readCurrentValue() override {
 		this->setValue(util::to_underlying(soundEditor.currentModControllable->hpfMode) - kFirstHPFMode);
 	}
+	bool usesAffectEntire() override { return true; }
 	void writeCurrentValue() override {
-		soundEditor.currentModControllable->hpfMode = static_cast<FilterMode>(this->getValue() + kFirstHPFMode);
+		auto current_value = static_cast<FilterMode>(this->getValue() + kFirstHPFMode);
+
+		// If affect-entire button held, do whole kit
+		if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR && soundEditor.editingKitRow()) {
+
+			Kit* kit = getCurrentKit();
+
+			for (Drum* thisDrum = kit->firstDrum; thisDrum != nullptr; thisDrum = thisDrum->next) {
+				if (thisDrum->type == DrumType::SOUND) {
+					auto* soundDrum = static_cast<SoundDrum*>(thisDrum);
+					if (soundDrum->synthMode != ::SynthMode::FM) {
+						soundDrum->hpfMode = current_value;
+					}
+				}
+			}
+		}
+		// Or, the normal case of just one sound
+		else {
+			soundEditor.currentModControllable->hpfMode = current_value;
+		}
 	}
 	deluge::vector<std::string_view> getOptions() override {
 		using enum l10n::String;

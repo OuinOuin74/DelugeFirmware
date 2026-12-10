@@ -162,6 +162,13 @@ void Submenu::unlearnAction() {
 	}
 }
 
+bool Submenu::usesAffectEntire() {
+	if (current_item_ != items.end() && !(*current_item_)->shouldEnterSubmenu()) {
+		return (*current_item_)->usesAffectEntire();
+	}
+	return false;
+}
+
 bool Submenu::allowsLearnMode() {
 	if (soundEditor.getCurrentMenuItem() == this) {
 		return (*current_item_)->allowsLearnMode();

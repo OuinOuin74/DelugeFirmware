@@ -17,8 +17,11 @@
 #pragma once
 #include "gui/menu_item/sync_level.h"
 #include "gui/ui/sound_editor.h"
+#include "model/drum/drum.h"
+#include "model/instrument/kit.h"
 #include "model/song/song.h"
 #include "processing/sound/sound.h"
+#include "processing/sound/sound_drum.h"
 
 namespace deluge::gui::menu_item::lfo::global {
 
@@ -26,14 +29,34 @@ class Sync final : public SyncLevel {
 public:
 	using SyncLevel::SyncLevel;
 
-	void readCurrentValue() {
+	void readCurrentValue() override {
 		this->setValue(syncTypeAndLevelToMenuOption(soundEditor.currentSound->lfoGlobalSyncType,
 		                                            soundEditor.currentSound->lfoGlobalSyncLevel));
 	}
-	void writeCurrentValue() {
-		soundEditor.currentSound->setLFOGlobalSyncType(menuOptionToSyncType(this->getValue()));
-		soundEditor.currentSound->setLFOGlobalSyncLevel(menuOptionToSyncLevel(this->getValue()));
-		soundEditor.currentSound->setupPatchingForAllParamManagers(currentSong);
+	bool usesAffectEntire() override { return true; }
+	void writeCurrentValue() override {
+		int32_t current_value = this->getValue();
+
+		// If affect-entire button held, do whole kit
+		if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR && soundEditor.editingKitRow()) {
+
+			Kit* kit = getCurrentKit();
+
+			for (Drum* thisDrum = kit->firstDrum; thisDrum != nullptr; thisDrum = thisDrum->next) {
+				if (thisDrum->type == DrumType::SOUND) {
+					auto* soundDrum = static_cast<SoundDrum*>(thisDrum);
+					soundDrum->setLFOGlobalSyncType(menuOptionToSyncType(current_value));
+					soundDrum->setLFOGlobalSyncLevel(menuOptionToSyncLevel(current_value));
+					soundDrum->setupPatchingForAllParamManagers(currentSong);
+				}
+			}
+		}
+		// Or, the normal case of just one sound
+		else {
+			soundEditor.currentSound->setLFOGlobalSyncType(menuOptionToSyncType(current_value));
+			soundEditor.currentSound->setLFOGlobalSyncLevel(menuOptionToSyncLevel(current_value));
+			soundEditor.currentSound->setupPatchingForAllParamManagers(currentSong);
+		}
 	}
 };
 

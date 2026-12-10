@@ -17,7 +17,13 @@
 #pragma once
 #include "gui/menu_item/formatted_title.h"
 #include "gui/menu_item/source/transpose.h"
+#include "gui/ui/sound_editor.h"
+#include "model/drum/drum.h"
+#include "model/instrument/kit.h"
+#include "model/model_stack.h"
+#include "model/song/song.h"
 #include "processing/sound/sound.h"
+#include "processing/sound/sound_drum.h"
 
 namespace deluge::gui::menu_item::modulator {
 
@@ -33,17 +39,46 @@ public:
 		               + soundEditor.currentSound->modulatorCents[soundEditor.currentSourceIndex]);
 	}
 
+	bool usesAffectEntire() override { return true; }
 	void writeCurrentValue() override {
 		int32_t currentValue = this->getValue() + 25600;
 
 		int32_t semitones = (currentValue + 50) / 100;
 		int32_t cents = currentValue - semitones * 100;
+		int32_t transpose = semitones - 256;
 
-		char modelStackMemory[MODEL_STACK_MAX_SIZE];
-		ModelStackWithSoundFlags* modelStack = soundEditor.getCurrentModelStack(modelStackMemory)->addSoundFlags();
+		// If affect-entire button held, do whole kit
+		if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR && soundEditor.editingKitRow()) {
 
-		soundEditor.currentSound->setModulatorTranspose(soundEditor.currentSourceIndex, semitones - 256, modelStack);
-		soundEditor.currentSound->setModulatorCents(soundEditor.currentSourceIndex, cents, modelStack);
+			Kit* kit = getCurrentKit();
+
+			for (Drum* thisDrum = kit->firstDrum; thisDrum != nullptr; thisDrum = thisDrum->next) {
+				if (thisDrum->type == DrumType::SOUND) {
+					auto* soundDrum = static_cast<SoundDrum*>(thisDrum);
+					if (soundDrum->getSynthMode() == SynthMode::FM) {
+						char modelStackMemoryForSoundDrum[MODEL_STACK_MAX_SIZE];
+						ModelStackWithThreeMainThings* modelStackForSoundDrum =
+						    getModelStackFromSoundDrum(modelStackMemoryForSoundDrum, soundDrum);
+						if (modelStackForSoundDrum != nullptr) {
+							ModelStackWithSoundFlags* modelStackWithSoundFlags =
+							    modelStackForSoundDrum->addSoundFlags();
+							soundDrum->setModulatorTranspose(soundEditor.currentSourceIndex, transpose,
+							                                 modelStackWithSoundFlags);
+							soundDrum->setModulatorCents(soundEditor.currentSourceIndex, cents,
+							                             modelStackWithSoundFlags);
+						}
+					}
+				}
+			}
+		}
+		// Or, the normal case of just one sound
+		else {
+			char modelStackMemory[MODEL_STACK_MAX_SIZE];
+			ModelStackWithSoundFlags* modelStack = soundEditor.getCurrentModelStack(modelStackMemory)->addSoundFlags();
+
+			soundEditor.currentSound->setModulatorTranspose(soundEditor.currentSourceIndex, transpose, modelStack);
+			soundEditor.currentSound->setModulatorCents(soundEditor.currentSourceIndex, cents, modelStack);
+		}
 	}
 
 	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) override {

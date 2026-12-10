@@ -17,7 +17,13 @@
 #pragma once
 #include "gui/menu_item/formatted_title.h"
 #include "gui/menu_item/source/transpose.h"
+#include "gui/ui/sound_editor.h"
+#include "model/drum/drum.h"
+#include "model/instrument/kit.h"
+#include "model/model_stack.h"
+#include "model/song/song.h"
 #include "processing/sound/sound.h"
+#include "processing/sound/sound_drum.h"
 #include "storage/multi_range/multisample_range.h"
 
 namespace deluge::gui::menu_item::sample {
@@ -43,6 +49,7 @@ public:
 		this->setValue(transpose * 100 + cents);
 	}
 
+	bool usesAffectEntire() override { return true; }
 	void writeCurrentValue() override {
 		int32_t currentValue = this->getValue() + 25600;
 
@@ -50,20 +57,54 @@ public:
 		int32_t cents = currentValue - semitones * 100;
 
 		int32_t transpose = semitones - 256;
-		if ((soundEditor.currentMultiRange != nullptr) && soundEditor.currentSound->getSynthMode() != SynthMode::FM
-		    && soundEditor.currentSource->oscType == OscType::SAMPLE) {
-			(static_cast<MultisampleRange*>(soundEditor.currentMultiRange))->sampleHolder.transpose = transpose;
-			(static_cast<MultisampleRange*>(soundEditor.currentMultiRange))->sampleHolder.setCents(cents);
+
+		// If affect-entire button held, do whole kit
+		if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR && soundEditor.editingKitRow()) {
+
+			Kit* kit = getCurrentKit();
+
+			for (Drum* thisDrum = kit->firstDrum; thisDrum != nullptr; thisDrum = thisDrum->next) {
+				if (thisDrum->type == DrumType::SOUND) {
+					auto* soundDrum = static_cast<SoundDrum*>(thisDrum);
+					Source& source = soundDrum->sources[soundEditor.currentSourceIndex];
+
+					if (source.ranges.getNumElements() > 0 && soundDrum->getSynthMode() != SynthMode::FM
+					    && source.oscType == OscType::SAMPLE) {
+						auto* multisampleRange = static_cast<MultisampleRange*>(source.ranges.getElement(0));
+						multisampleRange->sampleHolder.transpose = transpose;
+						multisampleRange->sampleHolder.setCents(cents);
+					}
+					else {
+						source.transpose = transpose;
+						source.setCents(cents);
+					}
+
+					char modelStackMemoryForSoundDrum[MODEL_STACK_MAX_SIZE];
+					ModelStackWithThreeMainThings* modelStackForSoundDrum =
+					    getModelStackFromSoundDrum(modelStackMemoryForSoundDrum, soundDrum);
+					if (modelStackForSoundDrum != nullptr) {
+						soundDrum->recalculateAllVoicePhaseIncrements(modelStackForSoundDrum->addSoundFlags());
+					}
+				}
+			}
 		}
+		// Or, the normal case of just one sound
 		else {
-			soundEditor.currentSource->transpose = transpose;
-			soundEditor.currentSource->setCents(cents);
+			if ((soundEditor.currentMultiRange != nullptr) && soundEditor.currentSound->getSynthMode() != SynthMode::FM
+			    && soundEditor.currentSource->oscType == OscType::SAMPLE) {
+				(static_cast<MultisampleRange*>(soundEditor.currentMultiRange))->sampleHolder.transpose = transpose;
+				(static_cast<MultisampleRange*>(soundEditor.currentMultiRange))->sampleHolder.setCents(cents);
+			}
+			else {
+				soundEditor.currentSource->transpose = transpose;
+				soundEditor.currentSource->setCents(cents);
+			}
+
+			char modelStackMemory[MODEL_STACK_MAX_SIZE];
+			ModelStackWithSoundFlags* modelStack = soundEditor.getCurrentModelStack(modelStackMemory)->addSoundFlags();
+
+			soundEditor.currentSound->recalculateAllVoicePhaseIncrements(modelStack);
 		}
-
-		char modelStackMemory[MODEL_STACK_MAX_SIZE];
-		ModelStackWithSoundFlags* modelStack = soundEditor.getCurrentModelStack(modelStackMemory)->addSoundFlags();
-
-		soundEditor.currentSound->recalculateAllVoicePhaseIncrements(modelStack);
 	}
 
 	MenuPermission checkPermissionToBeginSession(ModControllableAudio* modControllable, int32_t whichThing,

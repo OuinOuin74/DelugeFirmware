@@ -23,39 +23,76 @@
 #include "hid/display/display.h"
 #include "model/clip/clip.h"
 #include "model/clip/instrument_clip.h"
+#include "model/drum/drum.h"
+#include "model/instrument/kit.h"
 #include "model/model_stack.h"
 #include "model/song/song.h"
 #include "processing/sound/sound.h"
+#include "processing/sound/sound_drum.h"
 
 namespace deluge::gui::menu_item::arpeggiator {
 class PresetMode final : public Selection {
 public:
 	using Selection::Selection;
 	void readCurrentValue() override { this->setValue(soundEditor.currentArpSettings->preset); }
+	bool usesAffectEntire() override { return true; }
 	void writeCurrentValue() override {
 		auto current_value = this->getValue<ArpPreset>();
 
-		// If was off, or is now becoming off...
-		if (soundEditor.currentArpSettings->mode == ArpMode::OFF || current_value == ArpPreset::OFF) {
-			if (getCurrentClip()->isActiveOnOutput()) {
-				char modelStackMemory[MODEL_STACK_MAX_SIZE];
-				ModelStackWithThreeMainThings* modelStack = soundEditor.getCurrentModelStack(modelStackMemory);
+		// If affect-entire button held, do whole kit
+		if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR && soundEditor.editingKitRow()) {
 
-				if (soundEditor.editingCVOrMIDIClip()) {
-					getCurrentInstrumentClip()->stopAllNotesForMIDIOrCV(modelStack->toWithTimelineCounter());
-				}
-				else {
-					ModelStackWithSoundFlags* modelStackWithSoundFlags = modelStack->addSoundFlags();
-					soundEditor.currentSound->allNotesOff(
-					    modelStackWithSoundFlags,
-					    soundEditor.currentSound->getArp()); // Must switch off all notes when switching arp on / off
-					soundEditor.currentSound->reassessRenderSkippingStatus(modelStackWithSoundFlags);
+			Kit* kit = getCurrentKit();
+
+			for (Drum* thisDrum = kit->firstDrum; thisDrum != nullptr; thisDrum = thisDrum->next) {
+				if (thisDrum->type == DrumType::SOUND) {
+					auto* soundDrum = static_cast<SoundDrum*>(thisDrum);
+
+					// If was off, or is now becoming off...
+					if (soundDrum->arpSettings.mode == ArpMode::OFF || current_value == ArpPreset::OFF) {
+						if (getCurrentClip()->isActiveOnOutput()) {
+							char modelStackMemoryForSoundDrum[MODEL_STACK_MAX_SIZE];
+							ModelStackWithThreeMainThings* modelStackForSoundDrum =
+							    getModelStackFromSoundDrum(modelStackMemoryForSoundDrum, soundDrum);
+							if (modelStackForSoundDrum != nullptr) {
+								ModelStackWithSoundFlags* modelStackWithSoundFlags =
+								    modelStackForSoundDrum->addSoundFlags();
+								soundDrum->allNotesOff(modelStackWithSoundFlags, soundDrum->getArp());
+								soundDrum->reassessRenderSkippingStatus(modelStackWithSoundFlags);
+							}
+						}
+					}
+					soundDrum->arpSettings.preset = current_value;
+					soundDrum->arpSettings.updateSettingsFromCurrentPreset();
+					soundDrum->arpSettings.flagForceArpRestart = true;
 				}
 			}
 		}
-		soundEditor.currentArpSettings->preset = current_value;
-		soundEditor.currentArpSettings->updateSettingsFromCurrentPreset();
-		soundEditor.currentArpSettings->flagForceArpRestart = true;
+		// Or, the normal case of just one sound
+		else {
+			// If was off, or is now becoming off...
+			if (soundEditor.currentArpSettings->mode == ArpMode::OFF || current_value == ArpPreset::OFF) {
+				if (getCurrentClip()->isActiveOnOutput()) {
+					char modelStackMemory[MODEL_STACK_MAX_SIZE];
+					ModelStackWithThreeMainThings* modelStack = soundEditor.getCurrentModelStack(modelStackMemory);
+
+					if (soundEditor.editingCVOrMIDIClip()) {
+						getCurrentInstrumentClip()->stopAllNotesForMIDIOrCV(modelStack->toWithTimelineCounter());
+					}
+					else {
+						ModelStackWithSoundFlags* modelStackWithSoundFlags = modelStack->addSoundFlags();
+						soundEditor.currentSound->allNotesOff(
+						    modelStackWithSoundFlags,
+						    soundEditor.currentSound
+						        ->getArp()); // Must switch off all notes when switching arp on / off
+						soundEditor.currentSound->reassessRenderSkippingStatus(modelStackWithSoundFlags);
+					}
+				}
+			}
+			soundEditor.currentArpSettings->preset = current_value;
+			soundEditor.currentArpSettings->updateSettingsFromCurrentPreset();
+			soundEditor.currentArpSettings->flagForceArpRestart = true;
+		}
 	}
 
 	deluge::vector<std::string_view> getOptions() override {

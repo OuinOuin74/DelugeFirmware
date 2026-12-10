@@ -140,6 +140,10 @@ bool SoundEditor::editingKit() {
 	return getCurrentOutputType() == OutputType::KIT;
 }
 
+bool SoundEditor::editingKitRow() {
+	return editingKit() && !setupKitGlobalFXMenu && !inSettingsMenu() && !inSongMenu() && currentSound != nullptr;
+}
+
 bool SoundEditor::editingCVOrMIDIClip() {
 	return (getCurrentOutputType() == OutputType::MIDI_OUT || getCurrentOutputType() == OutputType::CV);
 }
@@ -252,6 +256,7 @@ ActionResult SoundEditor::buttonAction(deluge::hid::Button b, bool on, bool inCa
 	// Encoder button
 	if (b == SELECT_ENC) {
 		if (currentUIMode == UI_MODE_NONE || currentUIMode == UI_MODE_AUDITIONING
+		    || currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR
 		    || getRootUI() == &performanceSessionView) {
 			if (on) {
 				if (inCardRoutine) {
@@ -290,6 +295,15 @@ ActionResult SoundEditor::buttonAction(deluge::hid::Button b, bool on, bool inCa
 				}
 
 				handlePotentialParamMenuChange(b, on, inCardRoutine, currentMenuItem, getCurrentMenuItem());
+
+				if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR) {
+					if (editingKitRow() && getCurrentMenuItem()->usesAffectEntire()) {
+						indicator_leds::blinkLed(IndicatorLED::AFFECT_ENTIRE, 255, 1);
+					}
+					else {
+						view.setModLedStates();
+					}
+				}
 			}
 		}
 	}
@@ -297,6 +311,7 @@ ActionResult SoundEditor::buttonAction(deluge::hid::Button b, bool on, bool inCa
 	// Back button
 	else if (b == BACK) {
 		if (currentUIMode == UI_MODE_NONE || currentUIMode == UI_MODE_AUDITIONING
+		    || currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR
 		    || getRootUI() == &performanceSessionView) {
 			if (on) {
 				if (inCardRoutine) {
@@ -313,6 +328,15 @@ ActionResult SoundEditor::buttonAction(deluge::hid::Button b, bool on, bool inCa
 				}
 
 				handlePotentialParamMenuChange(b, on, inCardRoutine, currentMenuItem, getCurrentMenuItem());
+
+				if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR) {
+					if (editingKitRow() && getCurrentMenuItem()->usesAffectEntire()) {
+						indicator_leds::blinkLed(IndicatorLED::AFFECT_ENTIRE, 255, 1);
+					}
+					else {
+						view.setModLedStates();
+					}
+				}
 			}
 		}
 	}
@@ -372,21 +396,17 @@ ActionResult SoundEditor::buttonAction(deluge::hid::Button b, bool on, bool inCa
 
 	// Affect-entire button
 	else if (b == AFFECT_ENTIRE && getRootUI() == &instrumentClipView) {
-		if (getCurrentMenuItem()->usesAffectEntire() && editingKit()) {
+		if (!on && currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR) {
+			view.setModLedStates();
+			currentUIMode = UI_MODE_NONE;
+		}
+		else if (editingKitRow() && getCurrentMenuItem()->usesAffectEntire()) {
 			if (inCardRoutine) {
 				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
 			}
-			if (on) {
-				if (currentUIMode == UI_MODE_NONE) {
-					indicator_leds::blinkLed(IndicatorLED::AFFECT_ENTIRE, 255, 1);
-					currentUIMode = UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR;
-				}
-			}
-			else {
-				if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR) {
-					view.setModLedStates();
-					currentUIMode = UI_MODE_NONE;
-				}
+			if (on && currentUIMode == UI_MODE_NONE) {
+				indicator_leds::blinkLed(IndicatorLED::AFFECT_ENTIRE, 255, 1);
+				currentUIMode = UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR;
 			}
 		}
 		else {
@@ -528,6 +548,7 @@ void SoundEditor::exitCompletely() {
 	}
 
 	setupKitGlobalFXMenu = false;
+	currentUIMode = UI_MODE_NONE;
 }
 
 bool SoundEditor::findPatchedParam(int32_t paramLookingFor, int32_t* xout, int32_t* yout) {
@@ -813,6 +834,15 @@ void SoundEditor::selectEncoderAction(int8_t offset) {
 				}
 			}
 		}
+
+		if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR) {
+			if (editingKitRow() && getCurrentMenuItem()->usesAffectEntire()) {
+				indicator_leds::blinkLed(IndicatorLED::AFFECT_ENTIRE, 255, 1);
+			}
+			else {
+				view.setModLedStates();
+			}
+		}
 	}
 }
 
@@ -830,7 +860,7 @@ void SoundEditor::markInstrumentAsEdited() {
 	}
 }
 
-static const uint32_t shortcutPadUIModes[] = {UI_MODE_AUDITIONING, 0};
+static const uint32_t shortcutPadUIModes[] = {UI_MODE_AUDITIONING, UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR, 0};
 
 ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool on) {
 
