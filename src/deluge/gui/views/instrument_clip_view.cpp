@@ -3880,6 +3880,7 @@ void InstrumentClipView::someAuditioningHasEnded(bool recalculateLastAuditionedN
 	if (i == kDisplayHeight) {
 		exitUIMode(UI_MODE_AUDITIONING);
 		auditioningSilently = false;
+		quantizeAmount = 0;
 
 		// check that you're not in automation instrument clip view and holding an automation pad down
 		// if not, clear popup's / re-draw screen
@@ -4832,7 +4833,7 @@ void InstrumentClipView::quantizeNotes(int32_t offset, int32_t nudgeMode) {
 			modelStackWithNoteRow = modelStack->addNoteRow(noteRowId, thisNoteRow);
 
 			// If the note row being quantized is on screen, mark the row as dirty
-			if (currentClip->yScroll <= thisNoteRow->y && thisNoteRow->y <= currentClip->yScroll + kDisplayHeight) {
+			if (currentClip->yScroll <= thisNoteRow->y && thisNoteRow->y < currentClip->yScroll + kDisplayHeight) {
 				rowUpdateMask |= 1 << (thisNoteRow->y - currentClip->yScroll);
 			}
 		}
@@ -4868,6 +4869,9 @@ void InstrumentClipView::quantizeNotes(int32_t offset, int32_t nudgeMode) {
 		thisNoteRow->quantize(modelStackWithNoteRow, squareSize, quantizeAmount);
 	}
 
+	if (getCurrentUI() == &automationView && automationView.inNoteEditor()) {
+		rowUpdateMask = 0xFFFFFFFF;
+	}
 	uiNeedsRendering(getCurrentUI(), rowUpdateMask, 0);
 
 	if (playbackHandler.isEitherClockActive() && currentClip->isActiveOnOutput()) {

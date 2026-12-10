@@ -114,6 +114,12 @@ const uint32_t auditionPadActionUIModes[] = {UI_MODE_NOTES_PRESSED,
 
 const uint32_t editPadActionUIModes[] = {UI_MODE_NOTES_PRESSED, UI_MODE_AUDITIONING, 0};
 
+const uint32_t editPadReleaseUIModes[] = {UI_MODE_NOTES_PRESSED,
+                                          UI_MODE_AUDITIONING,
+                                          UI_MODE_HOLDING_HORIZONTAL_ENCODER_BUTTON,
+                                          UI_MODE_SCALE_MODE_BUTTON_PRESSED,
+                                          0};
+
 const uint32_t mutePadActionUIModes[] = {UI_MODE_NOTES_PRESSED, UI_MODE_AUDITIONING, 0};
 
 const uint32_t verticalScrollUIModes[] = {UI_MODE_NOTES_PRESSED, UI_MODE_AUDITIONING, UI_MODE_RECORD_COUNT_IN, 0};
@@ -1820,6 +1826,9 @@ passToOthers:
 		// when you press affect entire, the parameter selection needs to reset
 		// do this here because affect entire state may have just changed
 		if (on && b == AFFECT_ENTIRE) {
+			if (inNoteEditor()) {
+				instrumentClipView.endAllEditPadPresses();
+			}
 			initParameterSelection();
 			blinkShortcuts();
 		}
@@ -1838,6 +1847,9 @@ passToOthers:
 void AutomationView::handleSessionButtonAction(Clip* clip, bool on) {
 	// if shift is pressed, go back to automation overview
 	if (on && Buttons::isShiftButtonPressed()) {
+		if (inNoteEditor()) {
+			instrumentClipView.endAllEditPadPresses();
+		}
 		initParameterSelection();
 		blinkShortcuts();
 		uiNeedsRendering(this);
@@ -1845,6 +1857,7 @@ void AutomationView::handleSessionButtonAction(Clip* clip, bool on) {
 	// go back to song / arranger view
 	else if (on && (currentUIMode == UI_MODE_NONE || (currentUIMode == UI_MODE_NOTES_PRESSED && padSelectionOn))) {
 		if (padSelectionOn) {
+			instrumentClipView.endAllEditPadPresses();
 			initPadSelection();
 		}
 		if (onArrangerView) {
@@ -1869,6 +1882,7 @@ doOther:
 void AutomationView::handleKeyboardButtonAction(bool on) {
 	if (on && (currentUIMode == UI_MODE_NONE || (currentUIMode == UI_MODE_NOTES_PRESSED && padSelectionOn))) {
 		if (padSelectionOn) {
+			instrumentClipView.endAllEditPadPresses();
 			initPadSelection();
 		}
 		changeRootUI(&keyboardScreen);
@@ -1882,6 +1896,9 @@ void AutomationView::handleKeyboardButtonAction(bool on) {
 void AutomationView::handleClipButtonAction(bool on, bool isAudioClip) {
 	// if audition pad or shift is pressed, go back to automation overview
 	if (on && (currentUIMode == UI_MODE_AUDITIONING || Buttons::isShiftButtonPressed())) {
+		if (inNoteEditor()) {
+			instrumentClipView.endAllEditPadPresses();
+		}
 		initParameterSelection();
 		blinkShortcuts();
 		uiNeedsRendering(this);
@@ -1889,6 +1906,7 @@ void AutomationView::handleClipButtonAction(bool on, bool isAudioClip) {
 	// go back to clip view
 	else if (on && (currentUIMode == UI_MODE_NONE || (currentUIMode == UI_MODE_NOTES_PRESSED && padSelectionOn))) {
 		if (padSelectionOn) {
+			instrumentClipView.endAllEditPadPresses();
 			initPadSelection();
 		}
 		if (isAudioClip) {
@@ -2010,11 +2028,52 @@ void AutomationView::handleCVButtonAction(OutputType outputType, bool on) {
 
 // called by button action if b == X_ENC
 bool AutomationView::handleHorizontalEncoderButtonAction(bool on, bool isAudioClip) {
-	if (isAudioClip || onArrangerView) {
+	// Always let TimelineView clear the held-encoder mode on release, regardless of modifiers
+	if (!on) {
+		if (isUIModeActive(UI_MODE_AUDITIONING)) {
+			instrumentClipView.timeHorizontalKnobLastReleased = AudioEngine::audioSampleTimer;
+		}
+		return true;
+	}
+
+	// Copy / paste automation (same shortcut used for notes: Learn + <>, Shift + Learn + <>)
+	if (Buttons::isButtonPressed(deluge::hid::button::LEARN)) {
+		if (inAutomationEditor()) {
+			Clip* clip = getCurrentClip();
+
+			char modelStackMemory[MODEL_STACK_MAX_SIZE];
+			ModelStackWithTimelineCounter* modelStackWithTimelineCounter = nullptr;
+			ModelStackWithThreeMainThings* modelStackWithThreeMainThings = nullptr;
+			ModelStackWithAutoParam* modelStackWithParam = nullptr;
+
+			if (onArrangerView) {
+				modelStackWithThreeMainThings = currentSong->setupModelStackWithSongAsTimelineCounter(modelStackMemory);
+				modelStackWithParam = currentSong->getModelStackWithParam(modelStackWithThreeMainThings,
+				                                                          currentSong->lastSelectedParamID);
+			}
+			else {
+				modelStackWithTimelineCounter = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
+				modelStackWithParam = getModelStackWithParamForClip(modelStackWithTimelineCounter, clip);
+			}
+			int32_t effectiveLength = getEffectiveLength(modelStackWithTimelineCounter);
+
+			int32_t xScroll = currentSong->xScroll[navSysId];
+			int32_t xZoom = currentSong->xZoom[navSysId];
+
+			if (Buttons::isShiftButtonPressed()) {
+				pasteAutomation(modelStackWithParam, clip, effectiveLength, xScroll, xZoom);
+			}
+			else {
+				copyAutomation(modelStackWithParam, clip, xScroll, xZoom);
+			}
+		}
+		return false;
+	}
+	else if (isAudioClip || onArrangerView) {
 		return true;
 	}
 	// If user wants to "multiply" Clip contents
-	else if (on && Buttons::isShiftButtonPressed() && !isUIModeActiveExclusively(UI_MODE_NOTES_PRESSED)
+	else if (Buttons::isShiftButtonPressed() && !isUIModeActiveExclusively(UI_MODE_NOTES_PRESSED)
 	         && !onAutomationOverview()) {
 		if (isNoUIModeActive()) {
 			// Zoom to max if we weren't already there...
@@ -2033,11 +2092,6 @@ bool AutomationView::handleHorizontalEncoderButtonAction(bool on, bool isAudioCl
 
 	// Otherwise...
 	else {
-		if (isUIModeActive(UI_MODE_AUDITIONING)) {
-			if (!on) {
-				instrumentClipView.timeHorizontalKnobLastReleased = AudioEngine::audioSampleTimer;
-			}
-		}
 		return true;
 	}
 	return false;
@@ -2266,6 +2320,20 @@ ActionResult AutomationView::handleEditPadAction(ModelStackWithAutoParam* modelS
                                                  int32_t effectiveLength, int32_t x, int32_t y, int32_t velocity,
                                                  SquareInfo& squareInfo) {
 
+	// A pad can still be held when Shift+Clip / Shift+Song returns to the overview.
+	// Retire its registered press even though there is no longer a parameter to edit.
+	if (!velocity && onAutomationOverview()) {
+		for (int32_t i = 0; i < kEditPadPressBufferSize; i++) {
+			auto& press = instrumentClipView.editPadPresses[i];
+			if (press.isActive && press.xDisplay == x && press.yDisplay == y) {
+				instrumentClipView.endEditPadPress(i);
+				instrumentClipView.checkIfAllEditPadPressesEnded();
+				break;
+			}
+		}
+		return ActionResult::DEALT_WITH;
+	}
+
 	if (onArrangerView && isUIModeActive(UI_MODE_HOLDING_ARRANGEMENT_ROW_AUDITION)) {
 		return ActionResult::DEALT_WITH;
 	}
@@ -2283,7 +2351,9 @@ ActionResult AutomationView::handleEditPadAction(ModelStackWithAutoParam* modelS
 	}
 
 	// regular automation / note editing action
-	if (isUIModeWithinRange(editPadActionUIModes) && isSquareDefined(x, xScroll, xZoom)) {
+	// Holding the horizontal encoder blocks new presses, but must not swallow releases of existing ones.
+	const uint32_t* allowedModes = velocity ? editPadActionUIModes : editPadReleaseUIModes;
+	if (isUIModeWithinRange(allowedModes) && (!velocity || isSquareDefined(x, xScroll, xZoom))) {
 		if (inAutomationEditor()) {
 			automationEditPadAction(modelStackWithParam, clip, x, y, velocity, effectiveLength, xScroll, xZoom);
 		}
@@ -2342,8 +2412,8 @@ bool AutomationView::shortcutPadAction(ModelStackWithAutoParam* modelStackWithPa
 
 					handleParameterSelection(clip, output, outputType, x, y);
 
-					// if you're in not in note editor, turn led off if it's on
-					if (((InstrumentClip*)clip)->wrapEditing) {
+					// if you're not in note editor, turn led off if it's on
+					if (!onArrangerView && clip->type == ClipType::INSTRUMENT && ((InstrumentClip*)clip)->wrapEditing) {
 						indicator_leds::setLedState(IndicatorLED::CROSS_SCREEN_EDIT, inNoteEditor());
 					}
 				}
@@ -2543,6 +2613,7 @@ void AutomationView::handleParameterSelection(Clip* clip, Output* output, Output
 
 	resetParameterShortcutBlinking();
 	if (inNoteEditor()) {
+		instrumentClipView.endAllEditPadPresses();
 		automationParamType = AutomationParamType::PER_SOUND;
 		resetSelectedNoteRowBlinking();
 		if (padSelectionOn) {
@@ -3222,7 +3293,7 @@ ActionResult AutomationView::handleAuditionPadAction(InstrumentClip* instrumentC
 			int32_t previousY = instrumentClipView.lastAuditionedYDisplay;
 
 			// are we in note editor mode and holding a note?
-			if (previousY != y && inNoteEditor() && isUIModeActive(UI_MODE_NOTES_PRESSED)) {
+			if (velocity && previousY != y && inNoteEditor() && isUIModeActive(UI_MODE_NOTES_PRESSED)) {
 				// are we also in pad selection mode and selected a column?
 				if (padSelectionOn && (leftPadSelectedX != kNoSelection)) {
 					// release that column that was selected
@@ -4243,7 +4314,7 @@ void AutomationView::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
 
 	// If they want to copy or paste automation...
 	if (Buttons::isButtonPressed(hid::button::LEARN)) {
-		if (on && outputType != OutputType::CV) {
+		if (on) {
 			if (Buttons::isShiftButtonPressed()) {
 				// paste within Automation Editor
 				if (inAutomationEditor()) {
