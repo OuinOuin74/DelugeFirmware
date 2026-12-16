@@ -782,14 +782,14 @@ void View::ccReceivedForMIDILearn(MIDIDevice* fromDevice, int32_t channel, int32
 		if (thingPressedForMidiLearn == MidiLearn::INSTRUMENT_INPUT) {
 
 			// Special case for MIDIInstruments - CCs can learn the input MIDI channel
-			// note - I think this is probably the source of a lot of bugs around MPE
-			if (getCurrentOutputType() == OutputType::MIDI_OUT) {
+			// In arranger view, the instrument being learned can differ from the current clip's output.
+			if (instrumentPressedForMIDILearn->type == OutputType::MIDI_OUT) {
 
 				// But only if user hasn't already started learning MPE stuff... Or regular note-ons...
 				if (highestMIDIChannelSeenWhileLearning < lowestMIDIChannelSeenWhileLearning) {
 					learnedThing->device = fromDevice;
 					learnedThing->channelOrZone = channel;
-					getCurrentInstrument()->beenEdited(false);
+					instrumentPressedForMIDILearn->beenEdited(false);
 				}
 			}
 		}

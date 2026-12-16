@@ -326,22 +326,6 @@ constexpr uint8_t kVelocityShortcutY = 1;
 AutomationView automationView{};
 
 AutomationView::AutomationView() {
-
-	instrumentClipView.numEditPadPresses = 0;
-
-	for (int32_t i = 0; i < kEditPadPressBufferSize; i++) {
-		instrumentClipView.editPadPresses[i].isActive = false;
-	}
-
-	for (int32_t yDisplay = 0; yDisplay < kDisplayHeight; yDisplay++) {
-		instrumentClipView.numEditPadPressesPerNoteRowOnScreen[yDisplay] = 0;
-		instrumentClipView.lastAuditionedVelocityOnScreen[yDisplay] = 255;
-		instrumentClipView.auditionPadIsPressed[yDisplay] = 0;
-	}
-
-	instrumentClipView.auditioningSilently = false;
-	instrumentClipView.timeLastEditPadPress = 0;
-
 	// initialize automation view specific variables
 	interpolation = true;
 	interpolationBefore = false;
@@ -4740,7 +4724,8 @@ bool AutomationView::selectPatchCableAtIndex(Clip* clip, PatchCableSet* set, int
 // used with SelectEncoderAction to get the next midi CC
 void AutomationView::selectMIDICC(int32_t offset, Clip* clip) {
 	if (onAutomationOverview()) {
-		clip->lastSelectedParamID = CC_NUMBER_NONE;
+		// NONE is outside the selectable range and would skip CC 0 when scrolling right.
+		clip->lastSelectedParamID = offset > 0 ? kNumCCExpression - 1 : 0;
 	}
 	auto newCC = clip->lastSelectedParamID;
 	newCC += offset;
@@ -4761,22 +4746,14 @@ void AutomationView::selectMIDICC(int32_t offset, Clip* clip) {
 // used with SelectEncoderAction to get the next parameter in the list of parameters
 int32_t AutomationView::getNextSelectedParamArrayPosition(int32_t offset, int32_t lastSelectedParamArrayPosition,
                                                           int32_t numParams) {
-	int32_t idx;
-	// if you haven't selected a parameter yet, start at the beginning of the list
+	// Enter at the first or last parameter from the overview. Keep the offset so callers
+	// can advance past parameters unavailable in the current context.
 	if (onAutomationOverview()) {
-		idx = 0;
+		lastSelectedParamArrayPosition = offset > 0 ? -1 : 0;
 	}
-	// if you are scrolling left and are at the beginning of the list, go to the end of the list
-	else if ((lastSelectedParamArrayPosition + offset) < 0) {
-		idx = numParams + offset;
-	}
-	// if you are scrolling right and are at the end of the list, go to the beginning of the list
-	else if ((lastSelectedParamArrayPosition + offset) > (numParams - 1)) {
-		idx = 0;
-	}
-	// otherwise scrolling left/right within the list
-	else {
-		idx = lastSelectedParamArrayPosition + offset;
+	int32_t idx = (lastSelectedParamArrayPosition + offset) % numParams;
+	if (idx < 0) {
+		idx += numParams;
 	}
 	return idx;
 }

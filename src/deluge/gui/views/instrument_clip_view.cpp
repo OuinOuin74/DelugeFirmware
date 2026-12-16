@@ -736,6 +736,11 @@ ActionResult InstrumentClipView::handleScaleButtonAction(bool on, bool inCardRou
 		return ActionResult::DEALT_WITH;
 	}
 
+	// Held grid pads are tied to their notes by screen row and changing the scale moves notes to other rows
+	if (on && numEditPadPresses > 0) {
+		endAllEditPadPresses();
+	}
+
 	actionLogger.deleteAllLogs(); // Can't undo past this!
 
 	bool inScaleMode = getCurrentInstrumentClip()->inScaleMode;
@@ -2721,7 +2726,14 @@ ActionResult InstrumentClipView::scrollVertical(int32_t scrollAmount, bool inCar
 						int32_t pos = editPadPresses[i].intendedPos;
 						ModelStackWithNoteRow* modelStackWithNoteRow =
 						    getCurrentInstrumentClip()->getNoteRowOnScreen(editPadPresses[i].yDisplay, modelStack);
-						NoteRow* thisNoteRow = modelStackWithNoteRow->getNoteRow();
+						NoteRow* thisNoteRow = modelStackWithNoteRow->getNoteRowAllowNull();
+						// If the row has gone from under the press, there's no note to carry along - let go of it
+						if (thisNoteRow == nullptr) {
+							endEditPadPress(i);
+							checkIfAllEditPadPressesEnded(false);
+							reassessAuditionStatus(editPadPresses[i].yDisplay);
+							continue;
+						}
 						thisNoteRow->deleteNoteByPos(modelStackWithNoteRow, pos, action);
 
 						ParamCollectionSummary* mpeParamsSummary =

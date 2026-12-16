@@ -549,18 +549,22 @@ setTheEndPos:
 							// Change sample end-pos value. Must do this before calling setClipLength(), which will end
 							// up reading this value.
 							uint64_t oldValue = *valueToChange;
-							*valueToChange = newEndPosSamples;
+							clip->setSampleMarker(*valueToChange, newEndPosSamples);
 
 							Action* action = actionLogger.getNewAction(actionType, ActionAddition::NOT_ALLOWED);
 							currentSong->setClipLength(clip, newLength, action);
 
 							if (action) {
-								if (action->firstConsequence
-								    && action->firstConsequence->type == Consequence::CLIP_LENGTH) {
-									ConsequenceClipLength* consequence =
-									    (ConsequenceClipLength*)action->firstConsequence;
-									consequence->pointerToMarkerValue = valueToChange;
-									consequence->markerValueToRevertTo = oldValue;
+								// Shortening the clip may also have added automation consequences.
+								for (Consequence* entry = action->firstConsequence; entry; entry = entry->next) {
+									if (entry->type == Consequence::CLIP_LENGTH) {
+										auto* consequence = static_cast<ConsequenceClipLength*>(entry);
+										if (consequence->clip == clip) {
+											consequence->pointerToMarkerValue = valueToChange;
+											consequence->markerValueToRevertTo = oldValue;
+											break;
+										}
+									}
 								}
 								actionLogger.closeAction(actionType);
 							}

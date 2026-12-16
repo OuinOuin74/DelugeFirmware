@@ -1890,7 +1890,7 @@ Error AutoParam::readFromFile(int32_t readAutomationUpToPos) {
 	}
 
 	// If a decimal, then read the rest of the digits
-	if (*(uint16_t*)firstChars != charsToIntegerConstant('0', 'x')) {
+	if (!startsHex(firstChars)) {
 		char buffer[12];
 		buffer[0] = firstChars[0];
 		buffer[1] = firstChars[1];

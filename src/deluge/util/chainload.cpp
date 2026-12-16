@@ -24,6 +24,7 @@
 extern "C" {
 #include "RZA1/cache/cache.h"
 #include "RZA1/system/iodefine.h"
+#include "drivers/dmac/dmac.h"
 }
 
 extern uint32_t spareRenderingBuffer[][SSI_TX_BUFFER_NUM_SAMPLES];
@@ -50,6 +51,9 @@ void chainload_from_buf(uint8_t* buffer, int buf_size) {
 	uint8_t* funcbuf = reinterpret_cast<uint8_t*>(spareRenderingBuffer);
 
 #if defined(__arm__)
+	// Stop DMA before the chainloader's copy overwrites the channels' link descriptors
+	dmaStopAllChannels();
+
 	// Clean & invalidate L1 D-cache and disable PL310 L2 cache cleanly before chainloading
 	L1_D_CacheWritebackFlushAll();
 	if (L2C.REG1_CONTROL & 0x00000001uL) {

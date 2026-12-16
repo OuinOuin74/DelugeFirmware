@@ -106,6 +106,9 @@ void Slicer::redraw() {
 
 bool Slicer::renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
                             uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], bool drawUndefinedArea) {
+	if (image == nullptr) {
+		return true;
+	}
 
 	if (slicerMode == SLICER_MODE_REGION) {
 		RGB myImage[kDisplayHeight][kDisplayWidth + kSideBarWidth];
@@ -594,6 +597,12 @@ void Slicer::doSlice() {
 
 	AudioEngine::stopAnyPreviewing();
 
+	// Make osc 1 a SAMPLE osc before claiming the file, as SampleBrowser::claimCurrentFile() does
+	if (soundEditor.currentSource->oscType != OscType::SAMPLE) {
+		soundEditor.currentSound->unassignAllVoices();
+		soundEditor.currentSource->setOscType(OscType::SAMPLE);
+	}
+
 	Error error = sampleBrowser.claimAudioFileForInstrument();
 	if (error != Error::NONE) {
 getOut:
@@ -604,12 +613,6 @@ getOut:
 	Kit* kit = getCurrentKit();
 
 	// Do the first Drum
-
-	// Ensure osc type is "sample"
-	if (soundEditor.currentSource->oscType != OscType::SAMPLE) {
-		soundEditor.currentSound->unassignAllVoices();
-		soundEditor.currentSource->setOscType(OscType::SAMPLE);
-	}
 
 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
 	{

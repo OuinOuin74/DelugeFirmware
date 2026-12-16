@@ -1234,6 +1234,10 @@ static void updateWorkingAnimation() {
 }
 
 void OLED::displayWorkingAnimation(char const* word) {
+	// Keep an existing popup (e.g. an error shown during load) visible instead of overwriting it with the animation
+	if (isPopupPresent() && !isPopupPresentOfType(DisplayPopupType::LOADING)) {
+		return;
+	}
 	workingAnimationLoading = (word != nullptr && !strcmp(word, "Loading"));
 	if (workingAnimationCount) {
 		uiTimerManager.unsetTimer(TimerName::LOADING_ANIMATION);
