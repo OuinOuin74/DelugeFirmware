@@ -155,6 +155,16 @@ void HIDSysex::sendOLEDDataDelta(MIDIDevice* device, bool force) {
 	const int32_t data_size = 768;
 	const int32_t max_packed_size = 922;
 
+	// The image to compare with is only allocated once a mirror has been asked for on an OLED
+	if (oledDeltaImage == nullptr) {
+		oledDeltaImage = (uint8_t*)GeneralMemoryAllocator::get().allocMaxSpeed(
+		    sizeof(uint8_t[OLED_MAIN_HEIGHT_PIXELS >> 3][OLED_MAIN_WIDTH_PIXELS]));
+		if (oledDeltaImage == nullptr) {
+			return;
+		}
+		oledDeltaForce = true;
+	}
+
 	uint8_t* current = deluge::hid::display::OLED::oledCurrentImage[0];
 
 	int32_t first_change = 9000;
