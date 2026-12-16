@@ -309,8 +309,25 @@ gotError:
 	return Error::NONE;
 }
 
+StereoFloatSample SampleRecorder::getInputLevels() {
+	// The audio routine only touches the pending levels between calls to this (it isn't run from an interrupt), so
+	// there's no need to guard against it updating them part-way through
+	if (pendingLevelNumSamples > 0) {
+		approxRMSLevel =
+		    envelopeFollower.calcApproxRMSFromMeans(pendingPeakMeanL, pendingPeakMeanR, pendingLevelNumSamples);
+		pendingPeakMeanL = 0;
+		pendingPeakMeanR = 0;
+		pendingLevelNumSamples = 0;
+	}
+	return approxRMSLevel;
+}
+
 void SampleRecorder::setRecordingThreshold(RecorderConfig config) {
 	envelopeFollower.reset();
+	approxRMSLevel = {0.0f, 0.0f};
+	pendingPeakMeanL = 0;
+	pendingPeakMeanR = 0;
+	pendingLevelNumSamples = 0;
 
 	// don't use threshold recording if disabled, resampling internal input, or recording synced clips
 	if (config.neverUseThreshold || FlashStorage::defaultThresholdRecordingMode == ThresholdRecordingMode::OFF
@@ -961,10 +978,15 @@ doFinishCapturing:
 				FREEZE_WITH_ERROR("aaaa");
 			}
 
-			int32_t* beginInputNow = inputAddress;
 			int32_t* endInputNow = inputAddress + (numSamplesThisCycle << NUM_MONO_INPUT_CHANNELS_MAGNITUDE);
 
 			char* __restrict__ writePosNow = writePos;
+
+			// Audio clips only need levels while waiting; the standalone OLED meter also needs them after triggering.
+			// Levels are summed in the loops below rather than in a second pass over the uncached codec RX buffer.
+			const bool measureLevels = thresholdRecording || monitorInputLevels;
+			uint64_t levelSumL = 0;
+			uint64_t levelSumR = 0;
 
 			// Balanced input. For this, we skip a bunch of stat-grabbing, cos we knob this is just for AudioClips.
 			// We also know that applyGain is false - that's just for the MIX option
@@ -980,12 +1002,21 @@ doFinishCapturing:
 					*(writePosNow++) = *(readPos++);
 					*(writePosNow++) = *(readPos++);
 
+					if (measureLevels) [[unlikely]] {
+						levelSumL += (rxL >= 0) ? rxL : -1 - rxL;
+						levelSumR += (rxR >= 0) ? rxR : -1 - rxR;
+					}
+
 					inputAddress += NUM_MONO_INPUT_CHANNELS;
 				} while (inputAddress < endInputNow);
 			}
 
 			// Or, all other, non-balanced input types
 			else {
+				// recordSumL / recordSumR already accumulate the absolute values; reuse them for level metering.
+				const uint64_t recordSumLBefore = recordSumL;
+				const uint64_t recordSumRBefore = recordSumR;
+
 				do {
 					int32_t rxL = *inputAddress;
 					if (applyGain) {
@@ -1084,16 +1115,33 @@ doFinishCapturing:
 
 					inputAddress += NUM_MONO_INPUT_CHANNELS;
 				} while (inputAddress < endInputNow);
+
+				levelSumL = recordSumL - recordSumLBefore;
+				levelSumR = (recordingNumChannels == 2) ? (recordSumR - recordSumRBefore) : levelSumL;
 			}
 
 			writePos = writePosNow;
 
 			numSamplesCaptured += numSamplesThisCycle;
 
+			if (measureLevels) [[unlikely]] {
+				const float numSamplesFloat = static_cast<float>(numSamplesThisCycle);
+				const float meanL = static_cast<float>(levelSumL) / numSamplesFloat;
+				const float meanR = static_cast<float>(levelSumR) / numSamplesFloat;
+				if (thresholdRecording) {
+					// needed right away, to decide whether to trigger
+					approxRMSLevel = envelopeFollower.calcApproxRMSFromMeans(meanL, meanR, numSamplesThisCycle);
+				}
+				else {
+					// only needed for display, so leave the envelope maths to getInputLevels()
+					pendingPeakMeanL = std::max(pendingPeakMeanL, meanL);
+					pendingPeakMeanR = std::max(pendingPeakMeanR, meanR);
+					pendingLevelNumSamples += numSamplesThisCycle;
+				}
+			}
+
 			if (thresholdRecording) [[unlikely]] {
 				size_t samplesToCopy = minThresholdMargin;
-				StereoFloatSample approxRMSLevel =
-				    envelopeFollower.calcApproxRMS((StereoSample*)beginInputNow, numSamplesThisCycle);
 				float triggerLevel;
 				if (mode == AudioInputChannel::LEFT) {
 					triggerLevel = approxRMSLevel.l;

@@ -119,7 +119,22 @@ OutputType getCurrentOutputType() {
 
 using namespace deluge;
 
+RGB Section::getColour() const {
+	// Resolve the stored palette index, falling back safely if it is outside the palette.
+	return RGB::fromHue(defaultClipGroupColours[colourIndex < kMaxNumSections ? colourIndex : 0]);
+}
+
+namespace {
+// Restore the default palette mapping for new songs and old song files.
+void resetSectionColours(Song& song) {
+	for (int32_t s = 0; s < kMaxNumSections; s++) {
+		song.sections[s].colourIndex = static_cast<uint8_t>(s);
+	}
+}
+} // namespace
+
 Song::Song() : backedUpParamManagers(sizeof(BackedUpParamManager)) {
+	resetSectionColours(*this);
 	outputClipInstanceListIsCurrentlyInvalid = false;
 	insideWorldTickMagnitude = FlashStorage::defaultMagnitude;
 	insideWorldTickMagnitudeOffsetFromBPM = 0;
@@ -1434,6 +1449,10 @@ weAreInArrangementEditorOrInClipInstance:
 			if (true || sections[s].numRepetitions) {
 				storageManager.writeAttribute("numRepeats", sections[s].numRepetitions, false);
 			}
+			// Only write colour when reordered from default so untouched songs keep identical v1.1.1 XML
+			if (sections[s].colourIndex != s) {
+				storageManager.writeAttribute("colour", sections[s].colourIndex, false);
+			}
 			if (sections[s].launchMIDICommand.containsSomething()) {
 				// Annoyingly, I used one-off tag names here, rather than it conforming to what the LearnedMIDI
 				// class now uses.
@@ -1510,6 +1529,8 @@ Error Song::readFromFile() {
 	for (int32_t s = 0; s < kMaxNumSections; s++) {
 		sections[s].numRepetitions = -1;
 	}
+	// Songs saved before section colours were stored use each section's default colour
+	resetSectionColours(*this);
 
 	uint64_t newTimePerTimerTick = (uint64_t)1 << 32; // TODO: make better!
 
@@ -1927,6 +1948,8 @@ unknownTag:
 						uint8_t channel = 255;
 						uint8_t note = 255;
 						int16_t numRepeats = 0;
+						// Missing colour attributes in older songs leave the default mapping intact.
+						int32_t colourIndex = -1;
 
 						while (*(tagName = storageManager.readNextTagOrAttributeName())) {
 							if (!strcmp(tagName, "id")) {
@@ -1938,6 +1961,10 @@ unknownTag:
 								if (numRepeats < -1 || numRepeats > 9999) {
 									numRepeats = 0;
 								}
+							}
+
+							else if (!strcmp(tagName, "colour")) {
+								colourIndex = storageManager.readTagOrAttributeValueInt();
 							}
 
 							// Annoyingly, I used one-off tag names here, rather than it conforming to what the
@@ -1964,6 +1991,9 @@ unknownTag:
 								sections[id].launchMIDICommand.noteOrCC = note;
 							}
 							sections[id].numRepetitions = numRepeats;
+							if (colourIndex >= 0 && colourIndex < kMaxNumSections) {
+								sections[id].colourIndex = static_cast<uint8_t>(colourIndex);
+							}
 						}
 						storageManager.exitTag("section");
 					}

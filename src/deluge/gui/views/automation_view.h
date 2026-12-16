@@ -117,6 +117,8 @@ public:
 	bool onAutomationOverview();
 	bool inAutomationEditor();
 	bool inNoteEditor();
+	bool isVelocityFolded();
+	void endNoteEditorPadPresses();
 
 	bool interpolation;
 	bool interpolationBefore;
@@ -200,6 +202,26 @@ private:
 	void setVelocityRamp(ModelStackWithNoteRow* modelStackWithNoteRow, NoteRow* noteRow,
 	                     SquareInfo rowSquareInfo[kDisplayWidth], int32_t velocityIncrement);
 	void recordNoteEditPadAction(int32_t x, int32_t velocity);
+
+	// Folded velocity editor (Affect Entire in Velocity View)
+	struct FoldedVelocityPadPress {
+		bool isActive = false;
+		int32_t xDisplay = 0;
+		int32_t yDisplay = 0;
+		int32_t startPos = 0;
+		int32_t endPos = 0;
+	};
+	bool velocityFoldedNonKit_{false};
+	FoldedVelocityPadPress foldedPadPresses_[kEditPadPressBufferSize]{};
+	int32_t numFoldedPadPresses_{0};
+	void toggleVelocityFold();
+	void renderFoldedVelocityEditor(InstrumentClip* clip, RGB image[][kDisplayWidth + kSideBarWidth],
+	                                uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth]);
+	void foldedVelocityPadAction(InstrumentClip* clip, int32_t x, int32_t y, int32_t velocity);
+	void foldedVelocityPadRelease(int32_t x, int32_t y);
+	void adjustFoldedHeldVelocity(InstrumentClip* clip, int32_t offset);
+	void endFoldedVelocityPadPresses();
+	void setFoldedStepVelocity(InstrumentClip* clip, Action* action, int32_t x, int32_t targetVelocity);
 	void automationEditPadAction(ModelStackWithAutoParam* modelStackWithParam, Clip* clip, int32_t xDisplay,
 	                             int32_t yDisplay, int32_t velocity, int32_t effectiveLength, int32_t xScroll,
 	                             int32_t xZoom);

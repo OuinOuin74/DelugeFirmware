@@ -1495,16 +1495,13 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
 			// Enter Automation View velocity note editor via audition pad + velocity shortcut
 			if (isUIModeActive(UI_MODE_AUDITIONING) && automationView.isNoteVelocityEditorShortcut(x, y)) {
 				Clip* clip = getCurrentClip();
-				// Don't enter if in a kit with affect entire on
-				if (!(clip->output->type == OutputType::KIT && automationView.getAffectEntire())) {
-					if (automationView.inAutomationEditor()) {
-						automationView.initParameterSelection(false);
-					}
-					automationView.automationParamType = AutomationParamType::NOTE_VELOCITY;
-					clip->lastSelectedParamShortcutX = x;
-					clip->lastSelectedParamShortcutY = y;
-					changeRootUI(&automationView);
+				if (automationView.inAutomationEditor()) {
+					automationView.initParameterSelection(false);
 				}
+				automationView.automationParamType = AutomationParamType::NOTE_VELOCITY;
+				clip->lastSelectedParamShortcutX = x;
+				clip->lastSelectedParamShortcutY = y;
+				changeRootUI(&automationView);
 				return ActionResult::DEALT_WITH;
 			}
 			else {

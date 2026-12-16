@@ -214,6 +214,7 @@ void NoteRow::initSquareInfo(SquareInfo& squareInfo, bool anyNotes, int32_t x) {
 	squareInfo.numNotes = 0;
 	squareInfo.averageProbability = 0;
 	squareInfo.averageVelocity = 0;
+	squareInfo.maxVelocity = 0;
 	squareInfo.isValid = true;
 }
 
@@ -273,6 +274,7 @@ void NoteRow::addNotesToSquareInfo(int32_t effectiveLength, SquareInfo& squareIn
 
 			squareInfo.averageProbability += (*note)->getProbability();
 			squareInfo.averageVelocity += (*note)->getVelocity();
+			squareInfo.maxVelocity = std::max<int32_t>(squareInfo.maxVelocity, (*note)->getVelocity());
 
 			noteIndex--;
 			*note = notes.getElement(noteIndex);
@@ -293,6 +295,7 @@ void NoteRow::addNotesToSquareInfo(int32_t effectiveLength, SquareInfo& squareIn
 			squareInfo.squareType = SQUARE_NOTE_TAIL;
 			squareInfo.averageProbability += (*note)->getProbability();
 			squareInfo.averageVelocity += (*note)->getVelocity();
+			squareInfo.maxVelocity = std::max<int32_t>(squareInfo.maxVelocity, (*note)->getVelocity());
 		}
 	}
 }

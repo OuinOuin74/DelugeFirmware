@@ -282,6 +282,9 @@ public:
 	}
 	int32_t numVoicesAssigned;
 
+	// Transient CC64 controller state; intentionally not an automatable parameter.
+	bool sustainPedalDown{false};
+
 private:
 	uint32_t getGlobalLFOPhaseIncrement();
 	void recalculateFineTuner();

@@ -236,6 +236,8 @@ PLACE_SDRAM_DATA Language english{
         // gui/context_menu/sample_browser/kit.cpp
         {STRING_FOR_LOAD_ALL, "Load all"},
         {STRING_FOR_SLICE, "Slice"},
+        {STRING_FOR_SLICE_LOOP_ONLY, "Loop only"},
+        {STRING_FOR_SLICE_WHOLE_FILE, "Whole file"},
 
         // gui/context_menu/sample_browser/synth.cpp
         {STRING_FOR_MULTISAMPLES, "Multisamples"},
@@ -819,6 +821,10 @@ PLACE_SDRAM_DATA Language english{
         {STRING_FOR_CLIP_CLEARED, "Clip cleared"},
         {STRING_FOR_SAMPLE_CLEARED, "Sample cleared"},
         {STRING_FOR_NOTES_CLEARED, "Notes cleared"},
+        {STRING_FOR_FOLD, "Fold"},
+        {STRING_FOR_UNFOLD, "Unfold"},
+        {STRING_FOR_ALL_NOTES, "All notes"},
+        {STRING_FOR_ALL_DRUMS, "All drums"},
         {STRING_FOR_AUTOMATION_CLEARED, "Automation cleared"},
 
         {STRING_FOR_GRAIN, "Grain"},

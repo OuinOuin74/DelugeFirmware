@@ -1676,6 +1676,13 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
 		if ((thisVoice->noteCodeAfterArpeggiation == noteCode || noteCode == ALL_NOTES_OFF)
 		    && thisVoice->envelopes[0].state < EnvelopeStage::RELEASE) { // Don't bother if it's already "releasing"
 
+			// MIDI sustain applies only to internal synth voices. ALL_NOTES_OFF (transport stop / panic)
+			// must still release voices, even while the pedal is held.
+			if (!isDrum() && sustainPedalDown && noteCode != ALL_NOTES_OFF) {
+				thisVoice->sustainDeferredNoteOff = true;
+				continue;
+			}
+
 			ArpeggiatorSettings* arpSettings = getArpSettings();
 
 			ModelStackWithVoice* modelStackWithVoice = modelStack->addVoice(thisVoice);

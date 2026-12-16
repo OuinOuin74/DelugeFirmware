@@ -59,6 +59,7 @@ struct SquareInfo {
 	uint8_t squareType;
 	int32_t averageProbability;
 	int32_t averageVelocity;
+	int32_t maxVelocity; // highest velocity of the notes in the square
 	bool isValid{false};
 };
 

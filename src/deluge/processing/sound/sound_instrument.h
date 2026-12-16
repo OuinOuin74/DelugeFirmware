@@ -32,7 +32,8 @@ public:
 	SoundInstrument();
 	bool writeDataToFile(Clip* clipForSavingOutputOnly, Song* song);
 	Error readFromFile(Song* song, Clip* clip, int32_t readAutomationUpToPos) override;
-	void cutAllSound();
+	void cutAllSound() override;
+	void ccReceivedFromInputMIDIChannel(int32_t cc, int32_t value, ModelStackWithTimelineCounter* modelStack) override;
 	bool noteIsOn(int32_t noteCode, bool resetTimeEntered);
 
 	void renderOutput(ModelStack* modelStack, StereoSample* startPos, StereoSample* endPos, int32_t numSamples,

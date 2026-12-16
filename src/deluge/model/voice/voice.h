@@ -76,6 +76,7 @@ public:
 
 	bool doneFirstRender;
 	bool previouslyIgnoredNoteOff;
+	bool sustainDeferredNoteOff{false}; // Key released while the pedal was down
 	uint8_t whichExpressionSourcesCurrentlySmoothing;
 	uint8_t whichExpressionSourcesFinalValueChanged;
 

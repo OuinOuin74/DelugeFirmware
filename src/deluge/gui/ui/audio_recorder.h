@@ -20,6 +20,7 @@
 #include "definitions_cxx.hpp"
 #include "gui/ui/ui.h"
 #include "hid/button.h"
+#include <array>
 
 extern "C" {
 #include "fatfs/ff.h"
@@ -52,6 +53,8 @@ public:
 	void endRecordingSoon(int32_t buttonLatency = 0);
 
 	void renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]);
+	bool isThresholdRecording();
+	void graphicsRoutine() override;
 
 	bool updatedRecordingStatus = false;
 	bool thresholdRecordingModeChanged = false;
@@ -64,6 +67,16 @@ public:
 	UIType getUIType() { return UIType::AUDIO_RECORDER; }
 
 private:
+	struct ThresholdMeterState {
+		std::array<int32_t, 2> levelEndX{};
+		bool recording = false;
+		// record dot while recording, threshold line while waiting
+		bool blinkOn = false;
+		bool operator==(const ThresholdMeterState&) const = default;
+	};
+	ThresholdMeterState getThresholdMeterState();
+	ThresholdMeterState lastRenderedThresholdMeterState{};
+
 	void finishRecording();
 	bool setupRecordingToFile(AudioInputChannel newMode, int32_t newNumChannels, AudioRecordingFolder folderID);
 };

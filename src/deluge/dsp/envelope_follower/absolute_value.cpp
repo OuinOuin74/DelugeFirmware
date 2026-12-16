@@ -53,8 +53,14 @@ StereoFloatSample AbsValueFollower::calcApproxRMS(StereoSample* buffer, uint16_t
 	} while (++thisSample != bufferEnd);
 
 	auto ns = float(numSamples);
-	meanL = (float(l)) / ns;
-	meanR = (float(r)) / ns;
+	return calcApproxRMSFromMeans(float(l) / ns, float(r) / ns, numSamples);
+}
+
+StereoFloatSample AbsValueFollower::calcApproxRMSFromMeans(float newMeanL, float newMeanR, size_t numSamples) {
+	StereoFloatSample logMean;
+	auto ns = float(numSamples);
+	meanL = newMeanL;
+	meanR = newMeanR;
 	// warning this is not good math but it's pretty close and way cheaper than doing it properly
 	// good math would use a long FIR, this is a one pole IIR instead
 	// the more samples we have, the more weight we put on the current mean to avoid response slowing down
@@ -62,10 +68,10 @@ StereoFloatSample AbsValueFollower::calcApproxRMS(StereoSample* buffer, uint16_t
 	meanL = (meanL * ns + lastMeanL) / (1 + ns);
 	meanR = (meanR * ns + lastMeanR) / (1 + ns);
 
-	lastMeanL = runEnvelope(lastMeanL, meanL, numSamples);
+	lastMeanL = runEnvelope(lastMeanL, meanL, ns);
 	logMean.l = std::log(lastMeanL + 1e-24f);
 
-	lastMeanR = runEnvelope(lastMeanR, meanR, numSamples);
+	lastMeanR = runEnvelope(lastMeanR, meanR, ns);
 	logMean.r = std::log(lastMeanR + 1e-24f);
 
 	return logMean;

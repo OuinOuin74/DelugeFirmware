@@ -1696,7 +1696,10 @@ void View::setModLedStates() {
 			affectEntire = ((InstrumentClip*)clip)->affectEntire;
 			break;
 		case UIType::AUTOMATION_VIEW:
-			if (automationSubType == AutomationSubType::INSTRUMENT) {
+			if (automationView.inNoteEditor()) {
+				affectEntire = automationView.isVelocityFolded();
+			}
+			else if (automationSubType == AutomationSubType::INSTRUMENT) {
 				affectEntire = ((InstrumentClip*)clip)->affectEntire;
 			}
 			// if it's not an instrument clip, then it's an audio clip

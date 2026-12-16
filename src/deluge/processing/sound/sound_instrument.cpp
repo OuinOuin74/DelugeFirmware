@@ -84,7 +84,40 @@ Error SoundInstrument::readFromFile(Song* song, Clip* clip, int32_t readAutomati
 }
 
 void SoundInstrument::cutAllSound() {
+	sustainPedalDown = false;
 	Sound::unassignAllVoices();
+}
+
+// The input MIDI handler is already called by MelodicInstrument only for matching channels.
+// Do not write an AutoParam here: CC64 only changes the runtime pedal state.
+void SoundInstrument::ccReceivedFromInputMIDIChannel(int32_t cc, int32_t value,
+                                                     ModelStackWithTimelineCounter* modelStack) {
+	if (cc != 64) {
+		return;
+	}
+
+	const bool down = value >= 64;
+	if (sustainPedalDown == down) {
+		return;
+	}
+	sustainPedalDown = down;
+	if (down || !modelStack || !modelStack->song || !numVoicesAssigned) {
+		return;
+	}
+
+	ParamManager* paramManager = getParamManager(modelStack->song);
+	if (!paramManager) {
+		return;
+	}
+	auto* soundStack = modelStack->addOtherTwoThingsButNoNoteRow(this, paramManager)->addSoundFlags();
+	int32_t ends[2];
+	AudioEngine::activeVoices.getRangeForSound(this, ends);
+	for (int32_t v = ends[0]; v < ends[1]; v++) {
+		Voice* thisVoice = AudioEngine::activeVoices.getVoice(v);
+		if (thisVoice->sustainDeferredNoteOff) {
+			thisVoice->noteOff(soundStack->addVoice(thisVoice)); // Normal envelope release, not a forced voice kill
+		}
+	}
 }
 
 void SoundInstrument::renderOutput(ModelStack* modelStack, StereoSample* startPos, StereoSample* endPos,

@@ -18,6 +18,7 @@
 #pragma once
 
 #include "definitions_cxx.hpp"
+#include "gui/colour/colour.h"
 #include "io/midi/learned_midi.h"
 #include "model/clip/clip.h"
 #include "model/clip/clip_array.h"
@@ -66,9 +67,12 @@ OutputType getCurrentOutputType();
 class Section {
 public:
 	LearnedMIDI launchMIDICommand;
-	int16_t numRepetitions;
+	int16_t numRepetitions = 0;
+	// Index into defaultClipGroupColours, so the colour travels with the section when reordered
+	uint8_t colourIndex = 0;
 
 	Section() { numRepetitions = 0; }
+	[[nodiscard]] RGB getColour() const;
 };
 
 struct BackedUpParamManager {

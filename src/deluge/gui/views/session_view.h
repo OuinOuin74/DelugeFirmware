@@ -170,10 +170,12 @@ private:
 	void gridHandlePadsLaunchToggleArming(Clip* clip, bool immediate);
 
 	ActionResult gridHandleScroll(int32_t offsetX, int32_t offsetY);
+	ActionResult gridMoveHeldTrack(int32_t offset);
 
 	void gridTransitionToSessionView();
 	void gridTransitionToViewForClip(Clip* clip);
 
+	int32_t sectionMoveStart_ = -1;
 	SessionGridMode gridModeSelected = SessionGridModeEdit;
 	SessionGridMode gridModeActive = SessionGridModeEdit;
 	bool gridActiveModeUsed = false;
@@ -207,18 +209,20 @@ private:
 	void gridClonePad(uint32_t sourceX, uint32_t sourceY, uint32_t targetX, uint32_t targetY);
 
 	void gridStartSection(uint32_t section, bool instant);
+	ActionResult gridMoveSection(int32_t offset);
+	void gridFinishSectionMove(bool confirm);
 	void gridToggleClipPlay(Clip* clip, bool instant);
 
-	const uint32_t gridTrackCount();
-	uint32_t gridClipCountForTrack(Output* track);
-	uint32_t gridTrackIndexFromTrack(Output* track, uint32_t maxTrack);
-	Output* gridTrackFromIndex(uint32_t trackIndex, uint32_t maxTrack);
-	int32_t gridYFromSection(uint32_t section);
-	int32_t gridSectionFromY(uint32_t y);
-	int32_t gridXFromTrack(uint32_t trackIndex);
-	int32_t gridTrackIndexFromX(uint32_t x, uint32_t maxTrack);
-	Output* gridTrackFromX(uint32_t x, uint32_t maxTrack);
-	Clip* gridClipFromCoords(uint32_t x, uint32_t y);
+	[[nodiscard]] static int32_t gridTrackCount();
+	static uint32_t gridClipCountForTrack(Output* track);
+	static int32_t gridTrackIndexFromTrack(Output* track, int32_t maxTrack);
+	static Output* gridTrackFromIndex(int32_t trackIndex, int32_t maxTrack);
+	static int32_t gridYFromSection(int32_t section);
+	static int32_t gridSectionFromY(int32_t y);
+	static int32_t gridXFromTrack(int32_t trackIndex);
+	static int32_t gridTrackIndexFromX(int32_t x, int32_t maxTrack);
+	static Output* gridTrackFromX(int32_t x, int32_t maxTrack);
+	static Clip* gridClipFromCoords(int32_t x, int32_t y);
 
 	inline void gridSetDefaultMode() {
 		switch (FlashStorage::defaultGridActiveMode) {

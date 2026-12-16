@@ -74,6 +74,8 @@ PLACE_SDRAM_DATA Language seven_segment{
         // gui/context_menu/sample_browser/kit.cpp
         {STRING_FOR_LOAD_ALL, "ALL"},
         {STRING_FOR_SLICE, "SLICE"},
+        {STRING_FOR_SLICE_LOOP_ONLY, "LOOP"},
+        {STRING_FOR_SLICE_WHOLE_FILE, "FILE"},
 
         // gui/context_menu/sample_browser/synth.cpp
         {STRING_FOR_MULTISAMPLES, "MULTI"},
@@ -413,6 +415,10 @@ PLACE_SDRAM_DATA Language seven_segment{
         {STRING_FOR_CLIP_CLEARED, "CLEAR"},
         {STRING_FOR_SAMPLE_CLEARED, "CLEAR"},
         {STRING_FOR_NOTES_CLEARED, "CLEAR"},
+        {STRING_FOR_FOLD, "FOLD"},
+        {STRING_FOR_UNFOLD, "UNFOLD"},
+        {STRING_FOR_ALL_NOTES, "ALL"},
+        {STRING_FOR_ALL_DRUMS, "ALL"},
         {STRING_FOR_AUTOMATION_CLEARED, "CLEAR"},
 
         {STRING_FOR_MIDILOOPBACK, "M LP"},

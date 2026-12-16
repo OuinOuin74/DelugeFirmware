@@ -89,6 +89,8 @@
 #include "storage/storage_manager.h"
 #include "util/cfunctions.h"
 #include "util/functions.h"
+#include <algorithm>
+#include <cmath>
 #include <new>
 #include <string.h>
 
@@ -385,6 +387,9 @@ void AutomationView::initMIDICCShortcutsForAutomation() {
 bool AutomationView::opened() {
 	initializeView();
 
+	// any folded velocity presses left over from last time we were here are stale
+	endFoldedVelocityPadPresses();
+
 	openedInBackground();
 
 	focusRegained();
@@ -674,7 +679,13 @@ void AutomationView::performActualRender(RGB image[][kDisplayWidth + kSideBarWid
 	else {
 		modelStackWithTimelineCounter = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
 		modelStackWithParam = getModelStackWithParamForClip(modelStackWithTimelineCounter, clip);
-		if (inNoteEditor()) {
+		if (isVelocityFolded()) {
+			// draw every note row's pads now; the per-column note editor render below then only adds the undefined
+			// area, as there's no single note row
+			effectiveLength = clip->getMaxLength();
+			renderFoldedVelocityEditor((InstrumentClip*)clip, image, occupancyMask);
+		}
+		else if (inNoteEditor()) {
 			modelStackWithNoteRow = ((InstrumentClip*)clip)
 			                            ->getNoteRowOnScreen(instrumentClipView.lastAuditionedYDisplay,
 			                                                 modelStackWithTimelineCounter); // don't create
@@ -1001,7 +1012,8 @@ void AutomationView::renderNoteEditor(ModelStackWithNoteRow* modelStackWithNoteR
                                       uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], int32_t renderWidth,
                                       int32_t xScroll, uint32_t xZoom, int32_t effectiveLength, int32_t xDisplay,
                                       bool drawUndefinedArea, SquareInfo& squareInfo) {
-	if (modelStackWithNoteRow->getNoteRowAllowNull()) {
+	// the folded editor has already drawn its pads and passes no note row, so only the undefined area is drawn here
+	if (modelStackWithNoteRow && modelStackWithNoteRow->getNoteRowAllowNull()) {
 		renderNoteColumn(modelStackWithNoteRow, clip, image, occupancyMask, xDisplay, xScroll, xZoom, squareInfo);
 	}
 	if (drawUndefinedArea) {
@@ -1018,7 +1030,7 @@ void AutomationView::renderNoteColumn(ModelStackWithNoteRow* modelStackWithNoteR
 	int32_t value = 0;
 
 	if (automationParamType == AutomationParamType::NOTE_VELOCITY) {
-		value = squareInfo.averageVelocity;
+		value = squareInfo.maxVelocity;
 	}
 
 	// iterate through each square
@@ -1302,39 +1314,47 @@ void AutomationView::renderNoteEditorDisplayOLED(InstrumentClip* clip, OutputTyp
 	// display note / drum name
 	yPos = yPos + 12;
 
-	char modelStackMemory[MODEL_STACK_MAX_SIZE];
-	ModelStackWithTimelineCounter* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
-	bool isKit = outputType == OutputType::KIT;
-
-	ModelStackWithNoteRow* modelStackWithNoteRow = clip->getNoteRowOnScreen(instrumentClipView.lastAuditionedYDisplay,
-	                                                                        modelStack); // don't create
-	if (!modelStackWithNoteRow->getNoteRowAllowNull()) {
-		if (!isKit) {
-			modelStackWithNoteRow =
-			    instrumentClipView.createNoteRowForYDisplay(modelStack, instrumentClipView.lastAuditionedYDisplay);
-		}
-	}
-
+	bool isKit = (outputType == OutputType::KIT);
 	char noteRowName[50];
 	noteRowName[49] = '\0';
 
-	if (modelStackWithNoteRow->getNoteRowAllowNull()) {
-		if (isKit) {
-			DEF_STACK_STRING_BUF(drumName, 50);
-			instrumentClipView.getDrumName(modelStackWithNoteRow->getNoteRow()->drum, drumName);
-			strncpy(noteRowName, drumName.c_str(), 49);
-		}
-		else {
-			int32_t isNatural = 1; // gets modified inside noteCodeToString to be 0 if sharp.
-			noteCodeToString(modelStackWithNoteRow->getNoteRow()->getNoteCode(), noteRowName, &isNatural);
-		}
+	if (isVelocityFolded()) {
+		strncpy(noteRowName,
+		        deluge::l10n::get(isKit ? deluge::l10n::String::STRING_FOR_ALL_DRUMS
+		                                : deluge::l10n::String::STRING_FOR_ALL_NOTES),
+		        49);
 	}
 	else {
-		if (isKit) {
-			strncpy(noteRowName, "(Select Drum)", 49);
+		char modelStackMemory[MODEL_STACK_MAX_SIZE];
+		ModelStackWithTimelineCounter* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
+
+		ModelStackWithNoteRow* modelStackWithNoteRow = clip->getNoteRowOnScreen(instrumentClipView.lastAuditionedYDisplay,
+		                                                                        modelStack); // don't create
+		if (!modelStackWithNoteRow->getNoteRowAllowNull()) {
+			if (!isKit) {
+				modelStackWithNoteRow =
+				    instrumentClipView.createNoteRowForYDisplay(modelStack, instrumentClipView.lastAuditionedYDisplay);
+			}
+		}
+
+		if (modelStackWithNoteRow->getNoteRowAllowNull()) {
+			if (isKit) {
+				DEF_STACK_STRING_BUF(drumName, 50);
+				instrumentClipView.getDrumName(modelStackWithNoteRow->getNoteRow()->drum, drumName);
+				strncpy(noteRowName, drumName.c_str(), 49);
+			}
+			else {
+				int32_t isNatural = 1; // gets modified inside noteCodeToString to be 0 if sharp.
+				noteCodeToString(modelStackWithNoteRow->getNoteRow()->getNoteCode(), noteRowName, &isNatural);
+			}
 		}
 		else {
-			strncpy(noteRowName, "(Select Note)", 49);
+			if (isKit) {
+				strncpy(noteRowName, "(Select Drum)", 49);
+			}
+			else {
+				strncpy(noteRowName, "(Select Note)", 49);
+			}
 		}
 	}
 
@@ -1477,9 +1497,22 @@ void AutomationView::renderAutomationEditorDisplay7SEG(Clip* clip, OutputType ou
 }
 
 void AutomationView::renderNoteEditorDisplay7SEG(InstrumentClip* clip, OutputType outputType, int32_t knobPosLeft) {
+	if (knobPosLeft != kNoSelection) {
+		char buffer[5];
+		intToString(knobPosLeft, buffer);
+		display->setText(buffer, true, 255, false);
+		return;
+	}
+
+	bool isKit = outputType == OutputType::KIT;
+	if (isVelocityFolded()) {
+		display->setScrollingText(deluge::l10n::get(isKit ? deluge::l10n::String::STRING_FOR_ALL_DRUMS
+		                                                  : deluge::l10n::String::STRING_FOR_ALL_NOTES));
+		return;
+	}
+
 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
 	ModelStackWithTimelineCounter* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
-	bool isKit = outputType == OutputType::KIT;
 
 	ModelStackWithNoteRow* modelStackWithNoteRow = clip->getNoteRowOnScreen(instrumentClipView.lastAuditionedYDisplay,
 	                                                                        modelStack); // don't create
@@ -1490,36 +1523,29 @@ void AutomationView::renderNoteEditorDisplay7SEG(InstrumentClip* clip, OutputTyp
 		}
 	}
 
-	if (knobPosLeft != kNoSelection) {
-		char buffer[5];
-		intToString(knobPosLeft, buffer);
-		display->setText(buffer, true, 255, false);
-	}
-	else {
-		// display note / drum name
-		char noteRowName[50];
-		noteRowName[49] = '\0';
-		if (modelStackWithNoteRow->getNoteRowAllowNull()) {
-			if (isKit) {
-				DEF_STACK_STRING_BUF(drumName, 50);
-				instrumentClipView.getDrumName(modelStackWithNoteRow->getNoteRow()->drum, drumName);
-				strncpy(noteRowName, drumName.c_str(), 49);
-			}
-			else {
-				int32_t isNatural = 1; // gets modified inside noteCodeToString to be 0 if sharp.
-				noteCodeToString(modelStackWithNoteRow->getNoteRow()->getNoteCode(), noteRowName, &isNatural);
-			}
+	// display note / drum name
+	char noteRowName[50];
+	noteRowName[49] = '\0';
+	if (modelStackWithNoteRow->getNoteRowAllowNull()) {
+		if (isKit) {
+			DEF_STACK_STRING_BUF(drumName, 50);
+			instrumentClipView.getDrumName(modelStackWithNoteRow->getNoteRow()->drum, drumName);
+			strncpy(noteRowName, drumName.c_str(), 49);
 		}
 		else {
-			if (isKit) {
-				strncpy(noteRowName, "(Select Drum)", 49);
-			}
-			else {
-				strncpy(noteRowName, "(Select Note)", 49);
-			}
+			int32_t isNatural = 1; // gets modified inside noteCodeToString to be 0 if sharp.
+			noteCodeToString(modelStackWithNoteRow->getNoteRow()->getNoteCode(), noteRowName, &isNatural);
 		}
-		display->setScrollingText(noteRowName);
 	}
+	else {
+		if (isKit) {
+			strncpy(noteRowName, "(Select Drum)", 49);
+		}
+		else {
+			strncpy(noteRowName, "(Select Note)", 49);
+		}
+	}
+	display->setScrollingText(noteRowName);
 }
 
 // get's the name of the Parameter being edited so it can be displayed on the screen
@@ -1796,14 +1822,22 @@ passToOthers:
 			result = ClipView::buttonAction(b, on, inCardRoutine);
 		}
 
-		// when you press affect entire, the parameter selection needs to reset
 		// do this here because affect entire state may have just changed
 		if (on && b == AFFECT_ENTIRE) {
+			// in the velocity editor, affect entire folds / unfolds it to show all note rows at once.
 			if (inNoteEditor()) {
-				instrumentClipView.endAllEditPadPresses();
+				// only with nothing held, matching InstrumentClipMinder's kit affect entire toggle
+				if (currentUIMode == UI_MODE_NONE) {
+					endNoteEditorPadPresses();
+					toggleVelocityFold();
+					blinkShortcuts();
+				}
 			}
-			initParameterSelection();
-			blinkShortcuts();
+			// otherwise the parameter selection needs to reset
+			else {
+				initParameterSelection();
+				blinkShortcuts();
+			}
 		}
 
 		return result;
@@ -1821,7 +1855,7 @@ void AutomationView::handleSessionButtonAction(Clip* clip, bool on) {
 	// if shift is pressed, go back to automation overview
 	if (on && Buttons::isShiftButtonPressed()) {
 		if (inNoteEditor()) {
-			instrumentClipView.endAllEditPadPresses();
+			endNoteEditorPadPresses();
 		}
 		initParameterSelection();
 		blinkShortcuts();
@@ -1870,7 +1904,7 @@ void AutomationView::handleClipButtonAction(bool on, bool isAudioClip) {
 	// if audition pad or shift is pressed, go back to automation overview
 	if (on && (currentUIMode == UI_MODE_AUDITIONING || Buttons::isShiftButtonPressed())) {
 		if (inNoteEditor()) {
-			instrumentClipView.endAllEditPadPresses();
+			endNoteEditorPadPresses();
 		}
 		initParameterSelection();
 		blinkShortcuts();
@@ -2241,7 +2275,8 @@ ActionResult AutomationView::padAction(int32_t x, int32_t y, int32_t velocity) {
 	else {
 		modelStackWithTimelineCounter = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
 		modelStackWithParam = getModelStackWithParamForClip(modelStackWithTimelineCounter, clip);
-		if (inNoteEditor()) {
+		// the folded editor has no selected note row
+		if (inNoteEditor() && !isVelocityFolded()) {
 			modelStackWithNoteRow = ((InstrumentClip*)clip)
 			                            ->getNoteRowOnScreen(instrumentClipView.lastAuditionedYDisplay,
 			                                                 modelStackWithTimelineCounter); // don't create
@@ -2263,7 +2298,7 @@ ActionResult AutomationView::padAction(int32_t x, int32_t y, int32_t velocity) {
 		}
 	}
 
-	if (!inNoteEditor()) {
+	if (!inNoteEditor() || isVelocityFolded()) {
 		effectiveLength = getEffectiveLength(modelStackWithTimelineCounter);
 	}
 
@@ -2316,22 +2351,21 @@ ActionResult AutomationView::handleEditPadAction(ModelStackWithAutoParam* modelS
 	// pressing PatchSource::Velocity shortcut (#4626)
 	if (velocity && !onArrangerView && clip->type == ClipType::INSTRUMENT && getCurrentUI() == &automationView
 	    && isUIModeActive(UI_MODE_AUDITIONING) && isNoteVelocityEditorShortcut(x, y)) {
-		// don't enter if we're in a kit with affect entire enabled
-		if (!(outputType == OutputType::KIT && getAffectEntire())) {
-			if (outputType == OutputType::KIT) {
-				potentiallyVerticalScrollToSelectedDrum((InstrumentClip*)clip, output);
-			}
-			initParameterSelection(false);
-			automationParamType = AutomationParamType::NOTE_VELOCITY;
-			clip->lastSelectedParamShortcutX = x;
-			clip->lastSelectedParamShortcutY = y;
-			blinkShortcuts();
-			renderDisplay();
-			uiNeedsRendering(this);
-			// if you're in note editor, turn led on
-			if (((InstrumentClip*)clip)->wrapEditing) {
-				indicator_leds::setLedState(IndicatorLED::CROSS_SCREEN_EDIT, true);
-			}
+		if (outputType == OutputType::KIT) {
+			potentiallyVerticalScrollToSelectedDrum((InstrumentClip*)clip, output);
+		}
+		initParameterSelection(false);
+		automationParamType = AutomationParamType::NOTE_VELOCITY;
+		clip->lastSelectedParamShortcutX = x;
+		clip->lastSelectedParamShortcutY = y;
+		// a kit with affect entire on opens folded; the affect entire LED shows the fold state
+		view.setModLedStates();
+		blinkShortcuts();
+		renderDisplay();
+		uiNeedsRendering(this);
+		// if you're in note editor, turn led on
+		if (((InstrumentClip*)clip)->wrapEditing) {
+			indicator_leds::setLedState(IndicatorLED::CROSS_SCREEN_EDIT, true);
 		}
 		return ActionResult::DEALT_WITH;
 	}
@@ -2354,6 +2388,9 @@ ActionResult AutomationView::handleEditPadAction(ModelStackWithAutoParam* modelS
 	if (isUIModeWithinRange(allowedModes) && (!velocity || isSquareDefined(x, xScroll, xZoom))) {
 		if (inAutomationEditor()) {
 			automationEditPadAction(modelStackWithParam, clip, x, y, velocity, effectiveLength, xScroll, xZoom);
+		}
+		else if (isVelocityFolded()) {
+			foldedVelocityPadAction((InstrumentClip*)clip, x, y, velocity);
 		}
 		else if (inNoteEditor()) {
 			if (noteRow) {
@@ -2591,7 +2628,7 @@ void AutomationView::handleParameterSelection(Clip* clip, Output* output, Output
 
 	resetParameterShortcutBlinking();
 	if (inNoteEditor()) {
-		instrumentClipView.endAllEditPadPresses();
+		endNoteEditorPadPresses();
 		automationParamType = AutomationParamType::PER_SOUND;
 		resetSelectedNoteRowBlinking();
 		if (padSelectionOn) {
@@ -3661,6 +3698,12 @@ wantToEditNoteRowLength:
 			instrumentClipView.shouldIgnoreHorizontalScrollKnobActionIfNotAlsoPressedForThisNotePress = false;
 			goto wantToEditNoteRowLength;
 		}
+		return ActionResult::DEALT_WITH;
+	}
+
+	// fine tune held folded velocity steps
+	else if (isVelocityFolded() && numFoldedPadPresses_ > 0) {
+		adjustFoldedHeldVelocity((InstrumentClip*)getCurrentClip(), offset);
 		return ActionResult::DEALT_WITH;
 	}
 
@@ -5712,3 +5755,318 @@ void AutomationView::blinkSelectedNoteRow(int32_t whichMainRows) {
 	uiNeedsRendering(this, whichMainRows, 0xFFFFFFFF);
 	uiTimerManager.setTimer(TimerName::NOTE_ROW_BLINK, 180);
 }
+
+namespace {
+
+template <typename F>
+void forNotesInRange(NoteRow* noteRow, int32_t startPos, int32_t endPos, F&& fn) {
+	int32_t noteI = noteRow->notes.search(startPos, GREATER_OR_EQUAL);
+	for (Note* note = noteRow->notes.getElement(noteI); note && note->pos < endPos;
+	     note = noteRow->notes.getElement(++noteI)) {
+		fn(note);
+	}
+}
+
+template <typename ForEachRow>
+void setRelativeVelocityInRows(Action* action, int32_t startPos, int32_t endPos, int32_t targetVelocity,
+                               ForEachRow&& forEachRow) {
+	int32_t maxVelocity = 0;
+	forEachRow([&](ModelStackWithNoteRow* modelStackWithNoteRow) {
+		forNotesInRange(modelStackWithNoteRow->getNoteRow(), startPos, endPos,
+		                [&](Note* note) { maxVelocity = std::max<int32_t>(maxVelocity, note->getVelocity()); });
+	});
+	if (!maxVelocity) {
+		return;
+	}
+	float scale = static_cast<float>(targetVelocity) / static_cast<float>(maxVelocity);
+
+	forEachRow([&](ModelStackWithNoteRow* modelStackWithNoteRow) {
+		NoteRow* noteRow = modelStackWithNoteRow->getNoteRow();
+		forNotesInRange(noteRow, startPos, endPos, [&](Note* note) {
+			int32_t newVelocity = std::lround(static_cast<float>(note->getVelocity()) * scale);
+			noteRow->changeNotesAcrossAllScreens(note->pos, modelStackWithNoteRow, action,
+			                                     CORRESPONDING_NOTES_SET_VELOCITY,
+			                                     std::clamp<int32_t>(newVelocity, 1, 127));
+		});
+	});
+}
+
+template <typename F>
+void forEachNoteRowWithNotes(InstrumentClip* clip, F&& fn) {
+	char modelStackMemory[MODEL_STACK_MAX_SIZE];
+	ModelStackWithTimelineCounter* modelStack = setupModelStackWithTimelineCounter(modelStackMemory, currentSong, clip);
+	for (int32_t i = 0; i < clip->noteRows.getNumElements(); i++) {
+		NoteRow* noteRow = clip->noteRows.getElement(i);
+		if (noteRow->notes.getNumElements()) {
+			fn(modelStack->addNoteRow(clip->getNoteRowId(noteRow, i), noteRow), i);
+		}
+	}
+}
+
+template <typename F>
+void forEachNoteRowReaching(InstrumentClip* clip, int32_t startPos, F&& fn) {
+	forEachNoteRowWithNotes(clip, [&](ModelStackWithNoteRow* modelStackWithNoteRow, int32_t) {
+		if (startPos < modelStackWithNoteRow->getLoopLength()) {
+			fn(modelStackWithNoteRow);
+		}
+	});
+}
+
+void getFoldedStepVelocities(InstrumentClip* clip, int32_t stepVelocity[kDisplayWidth]) {
+	std::fill(stepVelocity, stepVelocity + kDisplayWidth, 0);
+	SquareInfo rowSquareInfo[kDisplayWidth];
+	forEachNoteRowWithNotes(clip, [&](ModelStackWithNoteRow* modelStackWithNoteRow, int32_t) {
+		modelStackWithNoteRow->getNoteRow()->getRowSquareInfo(modelStackWithNoteRow->getLoopLength(), rowSquareInfo);
+		for (int32_t x = 0; x < kDisplayWidth; x++) {
+			uint8_t type = rowSquareInfo[x].squareType;
+			if (type == SQUARE_NOTE_HEAD || type == SQUARE_BLURRED) {
+				stepVelocity[x] = std::max(stepVelocity[x], rowSquareInfo[x].maxVelocity);
+			}
+		}
+	});
+}
+
+} // namespace
+
+bool AutomationView::isVelocityFolded() {
+	if (onArrangerView || !inNoteEditor()) {
+		return false;
+	}
+	Clip* clip = getCurrentClip();
+	if (!clip || clip->type != ClipType::INSTRUMENT) {
+		return false;
+	}
+	auto* instrumentClip = static_cast<InstrumentClip*>(clip);
+	return instrumentClip->output->type == OutputType::KIT ? instrumentClip->affectEntire : velocityFoldedNonKit_;
+}
+
+void AutomationView::endNoteEditorPadPresses() {
+	instrumentClipView.endAllEditPadPresses();
+	endFoldedVelocityPadPresses();
+}
+
+void AutomationView::toggleVelocityFold() {
+	endNoteEditorPadPresses();
+	if (getCurrentOutputType() != OutputType::KIT) {
+		velocityFoldedNonKit_ = !velocityFoldedNonKit_;
+	}
+	view.setModLedStates();
+	display->displayPopup(deluge::l10n::get(isVelocityFolded() ? deluge::l10n::String::STRING_FOR_FOLD
+	                                                           : deluge::l10n::String::STRING_FOR_UNFOLD));
+	renderDisplay();
+	uiNeedsRendering(this);
+}
+
+void AutomationView::renderFoldedVelocityEditor(InstrumentClip* clip, RGB image[][kDisplayWidth + kSideBarWidth],
+                                                uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth]) {
+	constexpr int16_t kNoVelocity = 1000;
+	int16_t bestVelocity[kDisplayWidth][kDisplayHeight];
+	struct ColourSum {
+		uint16_t r, g, b, count;
+		void set(RGB colour) { *this = {colour.r, colour.g, colour.b, 1}; }
+		void add(RGB colour) {
+			r += colour.r;
+			g += colour.g;
+			b += colour.b;
+			count++;
+		}
+		[[nodiscard]] RGB average() const {
+			return RGB(static_cast<uint8_t>(r / count), static_cast<uint8_t>(g / count),
+			           static_cast<uint8_t>(b / count));
+		}
+	};
+	ColourSum bestColour[kDisplayWidth][kDisplayHeight];
+	bool anyHead[kDisplayWidth] = {};
+	for (auto& column : bestVelocity) {
+		std::fill(std::begin(column), std::end(column), kNoVelocity);
+	}
+
+	bool isKit = (clip->output->type == OutputType::KIT);
+	SquareInfo rowSquareInfo[kDisplayWidth];
+
+	forEachNoteRowWithNotes(clip, [&](ModelStackWithNoteRow* modelStackWithNoteRow, int32_t i) {
+		NoteRow* noteRow = modelStackWithNoteRow->getNoteRow();
+		noteRow->getRowSquareInfo(modelStackWithNoteRow->getLoopLength(), rowSquareInfo);
+
+		RGB mainColour = clip->getMainColourFromY(isKit ? i : noteRow->y, noteRow->getColourOffset(clip));
+		RGB tailColour = mainColour.forTail();
+		RGB blurColour = mainColour.forBlur();
+
+		for (int32_t x = 0; x < kDisplayWidth; x++) {
+			SquareInfo& square = rowSquareInfo[x];
+			if (square.squareType == SQUARE_NO_NOTE) {
+				continue;
+			}
+			bool isTail = (square.squareType == SQUARE_NOTE_TAIL);
+			if (isTail && anyHead[x]) {
+				continue;
+			}
+			if (!isTail && !anyHead[x]) {
+				anyHead[x] = true;
+				std::fill(std::begin(bestVelocity[x]), std::end(bestVelocity[x]), kNoVelocity);
+			}
+			const RGB& colour = isTail ? tailColour : (square.squareType == SQUARE_NOTE_HEAD) ? mainColour : blurColour;
+			for (int32_t y = 0; y < kDisplayHeight && square.maxVelocity >= nonPatchCableMinPadDisplayValues[y]; y++) {
+				if (square.maxVelocity < bestVelocity[x][y]) {
+					bestVelocity[x][y] = static_cast<int16_t>(square.maxVelocity);
+					bestColour[x][y].set(colour);
+				}
+				else if (square.maxVelocity == bestVelocity[x][y]) {
+					bestColour[x][y].add(colour);
+				}
+			}
+		}
+	});
+
+	for (int32_t x = 0; x < kDisplayWidth; x++) {
+		for (int32_t y = 0; y < kDisplayHeight; y++) {
+			if (bestVelocity[x][y] == kNoVelocity) {
+				image[y][x] = colours::black;
+			}
+			else {
+				image[y][x] = bestColour[x][y].average();
+				occupancyMask[y][x] = 64;
+			}
+		}
+	}
+}
+
+void AutomationView::setFoldedStepVelocity(InstrumentClip* clip, Action* action, int32_t x, int32_t targetVelocity) {
+	int32_t startPos = instrumentClipView.getPosFromSquare(x);
+	int32_t endPos = instrumentClipView.getPosFromSquare(x + 1);
+	setRelativeVelocityInRows(action, startPos, endPos, targetVelocity,
+	                          [&](auto&& fn) { forEachNoteRowReaching(clip, startPos, fn); });
+}
+
+void AutomationView::endFoldedVelocityPadPresses() {
+	for (auto& press : foldedPadPresses_) {
+		press.isActive = false;
+	}
+	if (numFoldedPadPresses_) {
+		numFoldedPadPresses_ = 0;
+		actionLogger.closeAction(ActionType::NOTE_EDIT);
+	}
+}
+
+void AutomationView::foldedVelocityPadRelease(int32_t x, int32_t y) {
+	for (auto& press : foldedPadPresses_) {
+		if (press.isActive && press.xDisplay == x && press.yDisplay == y) {
+			if (numFoldedPadPresses_ == 1) {
+				endFoldedVelocityPadPresses();
+				renderDisplay();
+			}
+			else {
+				press.isActive = false;
+				numFoldedPadPresses_--;
+			}
+			return;
+		}
+	}
+}
+
+void AutomationView::foldedVelocityPadAction(InstrumentClip* clip, int32_t x, int32_t y, int32_t velocity) {
+	if (!velocity) {
+		foldedVelocityPadRelease(x, y);
+		return;
+	}
+
+	int32_t stepVelocity[kDisplayWidth];
+	getFoldedStepVelocities(clip, stepVelocity);
+	if (!stepVelocity[x]) {
+		return;
+	}
+
+	FoldedVelocityPadPress* newPress = nullptr;
+	FoldedVelocityPadPress* firstPress = nullptr;
+	for (auto& press : foldedPadPresses_) {
+		if (!press.isActive && !newPress) {
+			newPress = &press;
+		}
+		else if (press.isActive && numFoldedPadPresses_ == 1 && !firstPress) {
+			firstPress = &press;
+		}
+	}
+	if (!newPress) {
+		return;
+	}
+
+	*newPress = {true, x, y, instrumentClipView.getPosFromSquare(x), instrumentClipView.getPosFromSquare(x + 1)};
+	numFoldedPadPresses_++;
+
+	Action* action = actionLogger.getNewAction(ActionType::NOTE_EDIT, ActionAddition::ALLOWED);
+	if (!action) {
+		return;
+	}
+
+	uiNeedsRendering(this, 0xFFFFFFFF, 0);
+
+	// Two presses in different columns: ramp across active steps between them
+	if (firstPress && firstPress->xDisplay != x) {
+		int32_t firstX = firstPress->xDisplay;
+		int32_t firstVelocity = stepVelocity[firstX];
+		int32_t newVelocity = getVelocityFromY(y);
+		bool firstIsLeft = (firstX < x);
+		int32_t leftX = firstIsLeft ? firstX : x;
+		int32_t rightX = firstIsLeft ? x : firstX;
+		int32_t leftVelocity = firstIsLeft ? firstVelocity : newVelocity;
+		int32_t rightVelocity = firstIsLeft ? newVelocity : firstVelocity;
+
+		int32_t steps[kDisplayWidth];
+		int32_t numSteps = 0;
+		for (int32_t i = leftX; i <= rightX; i++) {
+			if (stepVelocity[i] > 0) {
+				steps[numSteps++] = i;
+			}
+		}
+		for (int32_t step = 0; step < numSteps; step++) {
+			int32_t rampVelocity = leftVelocity;
+			if (numSteps > 1) {
+				float fraction = static_cast<float>(step) / static_cast<float>(numSteps - 1);
+				rampVelocity += static_cast<int32_t>(std::round((rightVelocity - leftVelocity) * fraction));
+			}
+			setFoldedStepVelocity(clip, action, steps[step], std::clamp<int32_t>(rampVelocity, 1, 127));
+		}
+
+		if (display->haveOLED()) {
+			renderDisplay(leftVelocity, rightVelocity);
+		}
+		else {
+			renderDisplay(leftX == x ? leftVelocity : rightVelocity);
+		}
+		return;
+	}
+
+	int32_t newVelocity = getVelocityFromY(y);
+	// Two presses in the same column: middle velocity
+	if (firstPress) {
+		newVelocity = (newVelocity + getVelocityFromY(firstPress->yDisplay)) / 2;
+	}
+	setFoldedStepVelocity(clip, action, x, newVelocity);
+	renderDisplay(newVelocity);
+}
+
+void AutomationView::adjustFoldedHeldVelocity(InstrumentClip* clip, int32_t offset) {
+	Action* action = actionLogger.getNewAction(ActionType::NOTE_EDIT, ActionAddition::ALLOWED);
+	if (!action) {
+		return;
+	}
+	int32_t displayVelocity = 0;
+	for (auto& press : foldedPadPresses_) {
+		if (!press.isActive) {
+			continue;
+		}
+		forEachNoteRowReaching(clip, press.startPos, [&](ModelStackWithNoteRow* modelStackWithNoteRow) {
+			NoteRow* noteRow = modelStackWithNoteRow->getNoteRow();
+			forNotesInRange(noteRow, press.startPos, press.endPos, [&](Note* note) {
+				noteRow->changeNotesAcrossAllScreens(note->pos, modelStackWithNoteRow, action,
+				                                     CORRESPONDING_NOTES_ADJUST_VELOCITY, offset);
+				displayVelocity = std::max<int32_t>(displayVelocity, note->getVelocity());
+			});
+		});
+	}
+	uiNeedsRendering(this, 0xFFFFFFFF, 0);
+	if (displayVelocity) {
+		renderDisplay(displayVelocity);
+	}
+}
+

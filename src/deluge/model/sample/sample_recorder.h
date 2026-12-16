@@ -103,7 +103,15 @@ public:
 	bool pointerHeldElsewhere;
 	bool capturedTooMuch;
 	bool thresholdRecording = false;
+	// The standalone OLED recorder opts in to level updates after the threshold triggers.
+	bool monitorInputLevels = false;
 	uint32_t minThresholdMargin = 0;
+	// Smoothed log input levels. While waiting for the threshold this is updated by the audio routine, since it
+	// decides when to trigger. After that, read it through getInputLevels().
+	StereoFloatSample approxRMSLevel{0};
+	/// For monitorInputLevels: folds the peak levels collected by the audio routine since the last call into
+	/// approxRMSLevel, and returns it. Call from the UI, not the audio routine.
+	StereoFloatSample getInputLevels();
 
 	// Most of these are not captured in the case of BALANCED input for AudioClips
 	bool recordingClippedRecently;
@@ -143,4 +151,7 @@ private:
 	Error truncateFileDownToSize(uint32_t newFileSize);
 	Error writeOneCompletedCluster();
 	AbsValueFollower envelopeFollower{};
+	float pendingPeakMeanL = 0;
+	float pendingPeakMeanR = 0;
+	uint32_t pendingLevelNumSamples = 0;
 };

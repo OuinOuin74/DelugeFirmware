@@ -68,6 +68,7 @@ enum class ActionType {
 	NOTEROW_ROTATE,
 	NOTEROW_LENGTH_EDIT,
 	NOTEROW_HORIZONTAL_SHIFT,
+	SECTION_REORDER,
 };
 
 class Action {
