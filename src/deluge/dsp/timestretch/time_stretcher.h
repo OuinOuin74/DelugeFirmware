@@ -33,6 +33,7 @@ class VoiceUnisonPartSource;
 class Cluster;
 class Sample;
 class SampleCache;
+class SpectralStretcher;
 
 class TimeStretcher {
 public:
@@ -106,6 +107,11 @@ public:
 
 	// A reason for the Cluster a failed hop wanted to start in, so it stays in the loading queue until we try again
 	Cluster* clusterForHopRetry;
+
+	// Optional pooled Signalsmith Stretch engine (active only when TimeStretchMode::SPECTRAL is selected)
+	SpectralStretcher* spectralStretcher;
+
+	[[nodiscard]] bool isSpectral() const { return spectralStretcher != nullptr; }
 
 private:
 	bool setupNewPlayHead(Sample* sample, VoiceSample* voiceSample, SamplePlaybackGuide* guide, int32_t newHeadBytePos,

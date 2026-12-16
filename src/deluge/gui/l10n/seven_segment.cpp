@@ -482,6 +482,10 @@ PLACE_SDRAM_DATA Language seven_segment{
         {STRING_FOR_RESET_MIX_FX, "RMFX"},
         {STRING_FOR_RESET_OTHER, "ROTH"},
         {STRING_FOR_RESET_DONE, "DONE"},
+
+        {STRING_FOR_DEFAULT_TIME_STRETCH, "STRC"},
+        {STRING_FOR_TIME_STRETCH_CLASSIC, "CLAS"},
+        {STRING_FOR_TIME_STRETCH_SPECTRAL, "SPEC"},
     },
     &built_in::english,
 };

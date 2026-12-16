@@ -983,6 +983,12 @@ struct RecorderConfig {
 	bool neverUseThreshold = false;
 };
 
+enum class TimeStretchMode : uint8_t {
+	CLASSIC = 0,
+	SPECTRAL = 1,
+};
+constexpr uint8_t kNumTimeStretchModes = 2;
+
 enum KeyboardLayoutType : uint8_t {
 	KeyboardLayoutTypeIsomorphic,
 	KeyboardLayoutTypeInKey,

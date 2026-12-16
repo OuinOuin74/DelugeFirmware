@@ -17,6 +17,7 @@
 
 #include "dsp/timestretch/time_stretcher.h"
 #include "definitions_cxx.hpp"
+#include "dsp/timestretch/spectral_stretcher.h"
 #include "io/debug/log.h"
 #include "memory/memory_allocator_interface.h"
 #include "model/sample/sample.h"
@@ -28,6 +29,7 @@
 #include "processing/engines/audio_engine.h"
 #include "storage/audio/audio_file_manager.h"
 #include "storage/cluster/cluster.h"
+#include "storage/flash_storage.h"
 #include "util/functions.h"
 #include <cmath>
 #include <cstdlib>
@@ -51,6 +53,7 @@ bool TimeStretcher::init(Sample* sample, VoiceSample* voiceSample, SamplePlaybac
 		clustersForHopBack[l] = NULL;
 	}
 	clusterForHopRetry = NULL;
+	spectralStretcher = NULL;
 
 	for (int32_t l = 0; l < 2; l++) {
 		percCacheClustersNearby[l] = NULL;
@@ -144,6 +147,16 @@ bool TimeStretcher::init(Sample* sample, VoiceSample* voiceSample, SamplePlaybac
 
 		updateClustersForHopBack(sample, getSamplePos(playDirection), timeStretchRatio, phaseIncrement, playDirection,
 		                         priorityRating);
+
+		if (FlashStorage::defaultTimeStretchMode == TimeStretchMode::SPECTRAL) {
+			SpectralStretcher* spectral = SpectralStretcher::acquire(numChannels);
+			if (spectral) {
+				uint64_t combinedIncrement = ((uint64_t)(uint32_t)timeStretchRatio * (uint32_t)phaseIncrement) >> 24;
+				spectral->start(sample, guide, newSamplePosBig, combinedIncrement, phaseIncrement, playDirection,
+				                loopingType, priorityRating);
+				spectralStretcher = spectral;
+			}
+		}
 	}
 
 	AudioEngine::logAction("---/");
@@ -156,7 +169,23 @@ void TimeStretcher::reInit(int64_t newSamplePosBig, SamplePlaybackGuide* guide, 
                            uint64_t combinedIncrement, int32_t playDirection, LoopType loopingType,
                            int32_t priorityRating) {
 
+	if (spectralStretcher && loopingType != LoopType::NONE) {
+		int32_t bytesPerSample = sample->byteDepth * sample->numChannels;
+		int32_t startByteRel =
+		    static_cast<int32_t>(guide->getBytePosToStartPlayback(true) - sample->audioDataStartPosBytes);
+		int32_t endByteRel =
+		    static_cast<int32_t>(guide->getBytePosToEndOrLoopPlayback() - sample->audioDataStartPosBytes);
+		int64_t loopLenSamples = (divide_round_negative(endByteRel, bytesPerSample)
+		                          - divide_round_negative(startByteRel, bytesPerSample))
+		                         * playDirection;
+		spectralStretcher->notifyLoopWrap(loopLenSamples, playDirection);
+	}
+
 	samplePosBig = newSamplePosBig;
+
+	if (spectralStretcher && spectralStretcher->isFullyActive()) {
+		return;
+	}
 
 	// Not quite sure if these two are necessary...
 	// unassignAllReasonsForPercLookahead();
@@ -174,6 +203,10 @@ void TimeStretcher::reInit(int64_t newSamplePosBig, SamplePlaybackGuide* guide, 
 }
 
 void TimeStretcher::beenUnassigned() {
+	if (spectralStretcher) {
+		spectralStretcher->release();
+		spectralStretcher = NULL;
+	}
 	unassignAllReasonsForPercLookahead();
 	unassignAllReasonsForPercCacheClusters();
 	unassignAllReasonsForHopBack();
@@ -802,93 +835,121 @@ startSearch:
 
 			// Alright, read those samples for our currently worked out little bit until we reach a cluster boundary or
 			// something
+			static_assert(TimeStretch::Crossfade::kNumMovingAverages == 3);
 			int32_t endOffset = offsetNow + numSamplesThisRead * bytesPerSampleTimesSearchDirection;
-			do { // For each individual sample (well, actually, we're gonna read like 3 different, spaced ones at a
-				 // time)
+			const int32_t old0 = oldHeadTotals[0];
+			const int32_t old1 = oldHeadTotals[1];
+			const int32_t old2 = oldHeadTotals[2];
+			const int32_t oldSum = old0 + old1 + old2;
+			int32_t run0 = newHeadRunningTotals[0];
+			int32_t run1 = newHeadRunningTotals[1];
+			int32_t run2 = newHeadRunningTotals[2];
+			char const* __restrict__ pos0 = currentPos[0];
+			char const* __restrict__ pos1 = currentPos[1];
+			char const* __restrict__ pos2 = currentPos[2];
+			char const* __restrict__ pos3 = currentPos[3];
 
-				int32_t readValueRelativeToBothDirections;
-				int32_t thisRunningTotal;
-				int32_t i = 0;
+			auto runPhaseSearch = [&](auto readSampleFn, auto applyDirFn) -> int32_t {
+				do {
+					int32_t v0 = readSampleFn(pos0);
+					int32_t v1 = readSampleFn(pos1);
+					int32_t v2 = readSampleFn(pos2);
+					int32_t v3 = readSampleFn(pos3);
+					pos0 += bytesPerSampleTimesSearchDirection;
+					pos1 += bytesPerSampleTimesSearchDirection;
+					pos2 += bytesPerSampleTimesSearchDirection;
+					pos3 += bytesPerSampleTimesSearchDirection;
 
-				goto entryPoint;
+					run0 += applyDirFn(v1 - v0);
+					run1 += applyDirFn(v2 - v1);
+					run2 += applyDirFn(v3 - v2);
 
-				// Grab this sample for each moving-average-boundary
-				for (; i < TimeStretch::Crossfade::kNumMovingAverages + 1; i++) { // Manually unrolling didn't speed up
+					int32_t d0 = run0 - old0;
+					if (d0 < 0)
+						d0 = -d0;
+					int32_t d1 = run1 - old1;
+					if (d1 < 0)
+						d1 = -d1;
+					int32_t d2 = run2 - old2;
+					if (d2 < 0)
+						d2 = -d2;
+					int32_t differenceAbs = d0 + d1 + d2;
 
-					thisRunningTotal = newHeadRunningTotals[i - 1]
-					                   - readValueRelativeToBothDirections; // Subtracts the one from last iteration
-entryPoint:
-
-					int32_t readValueHere = *(int32_t*)currentPos[i] >> 16;
-
-					if (numChannels == 2) {
-						readValueHere += *(int32_t*)(currentPos[i] + byteDepth) >> 16;
+					// If our very first read is worse, let's switch search direction right now - that'll improve our odds
+					if (offsetNow == 0 && searchDirectionRelativeToPlayDirection == 1 && !numFullDirectionsSearched
+					    && differenceAbs > bestDifferenceAbs) {
+						return 1; // restartSearchWithOtherDirection
 					}
 
-					currentPos[i] += bytesPerSampleTimesSearchDirection;
+					offsetNow += bytesPerSampleTimesSearchDirection;
 
-					readValueRelativeToBothDirections = readValueHere * searchDirectionRelativeToPlayDirection;
-
-					if (i > 0) {
-						thisRunningTotal += readValueRelativeToBothDirections;
-						newHeadRunningTotals[i - 1] = thisRunningTotal;
+					// Keep track of best match
+					bool thisOffsetIsBestMatch = (differenceAbs < bestDifferenceAbs);
+					if (thisOffsetIsBestMatch) {
+						bestDifferenceAbs = differenceAbs;
+						bestOffset = offsetNow;
 					}
-				}
 
-				int32_t differenceAbs = getTotalDifferenceAbs(oldHeadTotals, newHeadRunningTotals);
+					int32_t thisTotalChange = (run0 + run1 + run2) - oldSum;
 
-				// If our very first read is worse, let's switch search direction right now - that'll improve our odds
-				if (offsetNow == 0 && searchDirectionRelativeToPlayDirection == 1 && !numFullDirectionsSearched
-				    && differenceAbs > bestDifferenceAbs) {
-					goto restartSearchWithOtherDirection;
-				}
-
-				offsetNow += bytesPerSampleTimesSearchDirection;
-
-				// Keep track of best match
-				bool thisOffsetIsBestMatch = (differenceAbs < bestDifferenceAbs);
-				if (thisOffsetIsBestMatch) {
-					bestDifferenceAbs = differenceAbs;
-					bestOffset = offsetNow;
-				}
-
-				int32_t thisTotalChange = getTotalChange(oldHeadTotals, newHeadRunningTotals);
-
-				// If sign just flipped...
-				if (((uint32_t)thisTotalChange >> 31) != ((uint32_t)lastTotalChange >> 31)) {
-
-					// Try going in between the samples for the most accurate positioning, lining-up-wise.
-					// The benefit of this is visible on a spectrum analysis if you're pitching a high-pitched sine wave
-					// right down, while also time stretching it
-
-					// If best was this one or last one
-					if (phaseIncrement != kMaxSampleValue
-					    && (thisOffsetIsBestMatch || bestOffset == offsetNow - bytesPerSampleTimesSearchDirection)) {
-						uint32_t thisTotalDifferenceAbs = std::abs(thisTotalChange);
-						uint32_t lastTotalDifferenceAbs = std::abs(lastTotalChange);
-						additionalOscPos = ((uint64_t)lastTotalDifferenceAbs << 24)
-						                   / (uint32_t)(lastTotalDifferenceAbs + thisTotalDifferenceAbs);
-						if (searchDirectionRelativeToPlayDirection == -1) {
-							additionalOscPos = kMaxSampleValue - additionalOscPos;
+					// If sign just flipped...
+					if (((uint32_t)thisTotalChange >> 31) != ((uint32_t)lastTotalChange >> 31)) {
+						// If best was this one or last one
+						if (phaseIncrement != kMaxSampleValue
+						    && (thisOffsetIsBestMatch
+						        || bestOffset == offsetNow - bytesPerSampleTimesSearchDirection)) {
+							uint32_t thisTotalDifferenceAbs = std::abs(thisTotalChange);
+							uint32_t lastTotalDifferenceAbs = std::abs(lastTotalChange);
+							additionalOscPos = ((uint64_t)lastTotalDifferenceAbs << 24)
+							                   / (uint32_t)(lastTotalDifferenceAbs + thisTotalDifferenceAbs);
+							if (searchDirectionRelativeToPlayDirection == -1) {
+								additionalOscPos = kMaxSampleValue - additionalOscPos;
+							}
+							if (thisOffsetIsBestMatch != (searchDirectionRelativeToPlayDirection == -1)) {
+								bestOffset -= bytesPerSample * playDirection;
+							}
 						}
-						if (thisOffsetIsBestMatch != (searchDirectionRelativeToPlayDirection == -1)) {
-							bestOffset -= bytesPerSample * playDirection;
-						}
-					}
 
-					// After sign has flipped a certain number of times (in total, including both search directions), we
-					// can be fairly sure we've found a good fit This needs to be 4. Any less, and we start getting lots
-					// of bad alignments - I did tests. But 4 sounds basically as good as no limit.
-					timesSignFlipped++;
+						timesSignFlipped++;
 #if !MEASURE_HOP_END_PERFORMANCE
-					if (timesSignFlipped >= 4) {
-						goto stopSearch;
-					}
+						if (timesSignFlipped >= 4) {
+							return 2; // stopSearch
+						}
 #endif
-				}
+					}
 
-				lastTotalChange = thisTotalChange;
-			} while (offsetNow != endOffset);
+					lastTotalChange = thisTotalChange;
+				} while (offsetNow != endOffset);
+				return 0;
+			};
+
+			auto readMono = [](char const* p) -> int32_t { return *(int32_t const*)p >> 16; };
+			auto readStereo = [byteDepth](char const* p) -> int32_t {
+				return (*(int32_t const*)p >> 16) + (*(int32_t const*)(p + byteDepth) >> 16);
+			};
+			auto dirPos = [](int32_t d) -> int32_t { return d; };
+			auto dirNeg = [](int32_t d) -> int32_t { return -d; };
+
+			int32_t searchExit;
+			if (numChannels == 2) {
+				searchExit = (searchDirectionRelativeToPlayDirection == 1) ? runPhaseSearch(readStereo, dirPos)
+				                                                           : runPhaseSearch(readStereo, dirNeg);
+			}
+			else {
+				searchExit = (searchDirectionRelativeToPlayDirection == 1) ? runPhaseSearch(readMono, dirPos)
+				                                                           : runPhaseSearch(readMono, dirNeg);
+			}
+
+			newHeadRunningTotals[0] = run0;
+			newHeadRunningTotals[1] = run1;
+			newHeadRunningTotals[2] = run2;
+
+			if (searchExit == 1) {
+				goto restartSearchWithOtherDirection;
+			}
+			if (searchExit == 2) {
+				goto stopSearch;
+			}
 
 			numSamplesLeftThisSearch -= numSamplesThisRead;
 

@@ -220,6 +220,7 @@ int32_t holdTime;
 OutputType defaultNewClipType = OutputType::SYNTH;
 bool defaultUseLastClipType = true;
 ThresholdRecordingMode defaultThresholdRecordingMode = ThresholdRecordingMode::OFF;
+TimeStretchMode defaultTimeStretchMode = TimeStretchMode::CLASSIC;
 
 void resetSettings() {
 
@@ -312,6 +313,7 @@ void resetSettings() {
 	defaultNewClipType = OutputType::SYNTH;
 	defaultUseLastClipType = true;
 	defaultThresholdRecordingMode = ThresholdRecordingMode::OFF;
+	defaultTimeStretchMode = TimeStretchMode::CLASSIC;
 }
 
 void resetMidiFollowSettings() {
@@ -679,6 +681,13 @@ void readSettings() {
 	else {
 		defaultThresholdRecordingMode = static_cast<ThresholdRecordingMode>(buffer[178]);
 	}
+
+	if (buffer[179] >= kNumTimeStretchModes) {
+		defaultTimeStretchMode = TimeStretchMode::CLASSIC;
+	}
+	else {
+		defaultTimeStretchMode = static_cast<TimeStretchMode>(buffer[179]);
+	}
 }
 
 static bool areMidiFollowSettingsValid(std::span<uint8_t> buffer) {
@@ -936,6 +945,7 @@ void writeSettings() {
 	buffer[176] = util::to_underlying(defaultNewClipType);
 	buffer[177] = defaultUseLastClipType;
 	buffer[178] = util::to_underlying(defaultThresholdRecordingMode);
+	buffer[179] = util::to_underlying(defaultTimeStretchMode);
 
 	R_SFLASH_EraseSector(0x80000 - 0x1000, SPIBSC_CH, SPIBSC_CMNCR_BSZ_SINGLE, 1, SPIBSC_OUTPUT_ADDR_24);
 	R_SFLASH_ByteProgram(0x80000 - 0x1000, buffer.data(), 256, SPIBSC_CH, SPIBSC_CMNCR_BSZ_SINGLE, SPIBSC_1BIT,

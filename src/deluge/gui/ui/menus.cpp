@@ -38,6 +38,7 @@
 #include "gui/menu_item/defaults/scale.h"
 #include "gui/menu_item/defaults/session_layout.h"
 #include "gui/menu_item/defaults/slice_mode.h"
+#include "gui/menu_item/defaults/time_stretch_mode.h"
 #include "gui/menu_item/defaults/startup_song_mode.h"
 #include "gui/menu_item/defaults/ui/clip_type/default_new_clip_type.h"
 #include "gui/menu_item/defaults/velocity.h"
@@ -1159,6 +1160,8 @@ ToggleBool defaultHighCPUUsageIndicatorMode{STRING_FOR_DEFAULT_HIGH_CPU_USAGE_IN
                                             STRING_FOR_DEFAULT_HIGH_CPU_USAGE_INDICATOR,
                                             FlashStorage::highCPUUsageIndicator};
 defaults::HoldTime defaultHoldTimeMenu{STRING_FOR_HOLD_TIME, STRING_FOR_HOLD_TIME};
+defaults::TimeStretchModeMenu defaultTimeStretchModeMenu{STRING_FOR_DEFAULT_TIME_STRETCH,
+                                                         STRING_FOR_DEFAULT_TIME_STRETCH};
 
 Submenu defaultsSubmenu{
     STRING_FOR_DEFAULTS,
@@ -1176,6 +1179,7 @@ Submenu defaultsSubmenu{
         &defaultStartupSongMenu,
         &defaultPadBrightness,
         &defaultSliceMode,
+        &defaultTimeStretchModeMenu,
         &defaultHighCPUUsageIndicatorMode,
         &defaultHoldTimeMenu,
     },

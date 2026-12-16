@@ -27,6 +27,7 @@
 #include "processing/engines/audio_engine.h"
 #include "storage/audio/audio_file_manager.h"
 #include "storage/cluster/cluster.h"
+#include "storage/flash_storage.h"
 #include "storage/multi_range/multisample_range.h"
 #include <cmath>
 #include <cstring>
@@ -183,7 +184,10 @@ SampleCache* Sample::getOrCreateCache(SampleHolder* sampleHolder, int32_t phaseI
 	keyWords[0] = phaseIncrement;
 	keyWords[1] = timeStretchRatio;
 	keyWords[2] = skipSamplesAtStart;
-	keyWords[3] = reversed;
+	keyWords[3] = static_cast<uint32_t>(reversed)
+	              | ((timeStretchRatio != kMaxSampleValue ? util::to_underlying(FlashStorage::defaultTimeStretchMode)
+	                                                      : 0u)
+	                 << 1);
 	int32_t i = caches.searchMultiWordExact(keyWords);
 
 	// If it already existed...
@@ -620,36 +624,55 @@ doLoading:
 			char* endPos = currentPos + numSamplesThisPercPixelSegment * posIncrement;
 
 			int32_t angle;
+			int32_t lastSample = percCacheZone->lastSampleRead;
+			int32_t lastAng = percCacheZone->lastAngle;
+			static_assert(kDifferenceLPFPoles == 2);
+			int32_t pole0 = percCacheZone->angleLPFMem[0];
+			int32_t pole1 = percCacheZone->angleLPFMem[1];
 
-			while (true) { // I've put reasonable effort into benchmarking / optimizing this loop - I don't think it can
-				           // be improved much more
-				int32_t thisSampleRead =
-				    *(int32_t*)currentPos
-				    >> 2; // Have to make it smaller even if only one, so the "angle" doesn't overflow
-				if (numChannels == 2) {
-					thisSampleRead += *(int32_t*)(currentPos + byteDepth) >> 2;
+			if (numChannels == 2) {
+				while (true) {
+					int32_t thisSampleRead = (*(int32_t*)currentPos >> 2) + (*(int32_t*)(currentPos + byteDepth) >> 2);
+					angle = thisSampleRead - lastSample;
+					lastSample = thisSampleRead;
+					if (angle < 0) {
+						angle = -angle;
+					}
+					pole0 += (angle - pole0) >> 9;
+					pole1 += (pole0 - pole1) >> 9;
+					angle = pole1;
+
+					currentPos += posIncrement;
+					if (currentPos == endPos) {
+						break;
+					}
+					lastAng = angle;
 				}
-
-				angle = thisSampleRead - percCacheZone->lastSampleRead;
-				percCacheZone->lastSampleRead = thisSampleRead;
-				if (angle < 0) {
-					angle = -angle;
-				}
-
-				for (auto& pole : percCacheZone->angleLPFMem) {
-					int32_t distanceToGo = angle - pole;
-					pole += distanceToGo
-					        >> 9; // multiply_32x32_rshift32_rounded(distanceToGo, 1 << 23); //distanceToGo >> 9;
-					angle = pole;
-				}
-
-				currentPos += posIncrement;
-				if (currentPos == endPos) {
-					break;
-				}
-
-				percCacheZone->lastAngle = angle; // This gets skipped for the last one - and done below
 			}
+			else {
+				while (true) {
+					int32_t thisSampleRead = *(int32_t*)currentPos >> 2;
+					angle = thisSampleRead - lastSample;
+					lastSample = thisSampleRead;
+					if (angle < 0) {
+						angle = -angle;
+					}
+					pole0 += (angle - pole0) >> 9;
+					pole1 += (pole0 - pole1) >> 9;
+					angle = pole1;
+
+					currentPos += posIncrement;
+					if (currentPos == endPos) {
+						break;
+					}
+					lastAng = angle;
+				}
+			}
+
+			percCacheZone->lastSampleRead = lastSample;
+			percCacheZone->lastAngle = lastAng;
+			percCacheZone->angleLPFMem[0] = pole0;
+			percCacheZone->angleLPFMem[1] = pole1;
 
 			startPosSamples += numSamplesThisPercPixelSegment * playDirection;
 
@@ -816,17 +839,24 @@ bool Sample::getAveragesForCrossfade(int32_t* totals, int32_t startBytePos, int3
 			}
 
 			// Alright, read those samples
-			char* currentPos = (char*)&cluster->data[bytePosWithinCluster] - 4 + byteDepthNow;
-			char* endPos = currentPos + numSamplesThisRead * bytesPerSample * playDirection;
+			char const* __restrict__ currentPos = (char const*)&cluster->data[bytePosWithinCluster] - 4 + byteDepthNow;
+			int32_t step = bytesPerSample * playDirection;
+			char const* endPos = currentPos + numSamplesThisRead * step;
+			int32_t acc = totals[i];
 
-			do {
-				totals[i] += *(int32_t*)currentPos >> 16;
-				if (numChannelsNow == 2) {
-					totals[i] += *(int32_t*)(currentPos + byteDepthNow) >> 16;
-				}
-
-				currentPos += bytesPerSample * playDirection;
-			} while (currentPos != endPos);
+			if (numChannelsNow == 2) {
+				do {
+					acc += (*(int32_t*)currentPos >> 16) + (*(int32_t*)(currentPos + byteDepthNow) >> 16);
+					currentPos += step;
+				} while (currentPos != endPos);
+			}
+			else {
+				do {
+					acc += *(int32_t*)currentPos >> 16;
+					currentPos += step;
+				} while (currentPos != endPos);
+			}
+			totals[i] = acc;
 
 			readByte += numSamplesThisRead * bytesPerSample * playDirection;
 			numSamplesLeftThisAverage -= numSamplesThisRead;

@@ -929,6 +929,10 @@ PLACE_SDRAM_DATA Language english{
         {STRING_FOR_RESET_MIX_FX, "Reset Mix & FX"},
         {STRING_FOR_RESET_OTHER, "Reset other"},
         {STRING_FOR_RESET_DONE, "Reset done"},
+
+        {STRING_FOR_DEFAULT_TIME_STRETCH, "Time Stretch"},
+        {STRING_FOR_TIME_STRETCH_CLASSIC, "Classic"},
+        {STRING_FOR_TIME_STRETCH_SPECTRAL, "Spectral"},
     },
 };
 } // namespace deluge::l10n::built_in
