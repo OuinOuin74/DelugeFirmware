@@ -537,8 +537,6 @@ tryAgain:
 		// If successfully extended...
 		if (amountExtendedLeft || amountExtendedRight) {
 			memoryAllocationStart = (char* __restrict__)memoryAllocationStart - amountExtendedLeft;
-			// Keep fallback pointer aligned with the shifted heap block header in case a later alloc fails
-			oldMemoryAllocationStart = memoryAllocationStart;
 			goto tryAgain;
 		}
 
