@@ -988,7 +988,7 @@ void Browser::selectEncoderAction(int8_t offset) {
 					__builtin_unreachable();
 				}
 
-				char searchString[6];
+				char searchString[16];
 				char* searchStringNumbersStart = searchString;
 				int32_t minNumDigits = 1;
 				intToString(thisSlot.slot, searchStringNumbersStart, minNumDigits);
@@ -1021,7 +1021,10 @@ void Browser::selectEncoderAction(int8_t offset) {
 				D_PRINTLN("treating as numeric");
 				thisSlot.slot += offset;
 
-				char searchString[9];
+				char searchString[32];
+				if (filePrefixLength > (int32_t)sizeof(searchString) - 13) {
+					filePrefixLength = sizeof(searchString) - 13;
+				}
 				memcpy(searchString, filePrefix, filePrefixLength);
 				char* searchStringNumbersStart = searchString + filePrefixLength;
 				int32_t minNumDigits = 3;
@@ -1484,6 +1487,17 @@ void Browser::displayText(bool blinkImmediately) {
 
 				scrollingText = display->setScrollingText(enteredText.get(), scrollStart);
 			}
+		}
+	}
+}
+
+// FileItems for presets that are loaded in the song (or hibernating) point at the Instrument, and the browser stays
+// open across things that can free it - e.g. a save into the slot of a hibernating Instrument deletes that Instrument.
+void Browser::forgetOutput(Output const* output) {
+	for (int32_t i = 0; i < fileItems.getNumElements(); i++) {
+		FileItem* item = (FileItem*)fileItems.getElementAddress(i);
+		if (item->instrument != nullptr && static_cast<Output const*>(item->instrument) == output) {
+			item->instrument = nullptr;
 		}
 	}
 }

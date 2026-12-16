@@ -222,8 +222,9 @@ void AudioFileManager::deleteAnyTempRecordedSamplesFromMemory() {
 		AudioFile* audioFile = (AudioFile*)audioFiles.getElement(e);
 
 		if (audioFile->type == AudioFileType::SAMPLE) {
-			// If it's a temp-recorded one
-			if (!((Sample*)audioFile)->tempFilePathForRecording.isEmpty()) {
+			// If it's a temp-recorded one - and its SampleRecorder isn't still writing it
+			if (!((Sample*)audioFile)->tempFilePathForRecording.isEmpty()
+			    && !AudioEngine::isSampleBeingRecorded((Sample*)audioFile)) {
 
 				// if (ALPHA_OR_BETA_VERSION && audioFile->numReasons) FREEZE_WITH_ERROR("E281"); // It definitely
 				// shouldn't still have any reasons

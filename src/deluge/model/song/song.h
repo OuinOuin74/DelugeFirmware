@@ -414,4 +414,6 @@ private:
 
 extern Song* currentSong;
 extern Song* preLoadedSong;
+// preLoadedSong is published while it is still being built, so a swap to it must also wait for this.
+extern bool preLoadedSongIsComplete;
 extern int8_t defaultAudioClipOverdubOutputCloning;

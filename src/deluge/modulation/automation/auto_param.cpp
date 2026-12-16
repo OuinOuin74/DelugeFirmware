@@ -687,6 +687,14 @@ adjustNodeJustReached:
 					int32_t iNew = nodes.insertAtKey(
 					    posOverridingEnds); // Can only do this now, after updating nodeJustReached, above
 					if (iNew != -1) {
+						// The insert shifted later nodes and may have moved the array, and nodeJustReached is read
+						// again below when reversed.
+						if (reversed) {
+							if (iNew <= iJustReached) {
+								iJustReached++;
+							}
+							nodeJustReached = nodes.getElement(iJustReached);
+						}
 						iRight = iNew;
 						nextNodeInOurDirection = nodes.getElement(iRight);
 						nextNodeInOurDirection->value = valueOverridingEnds;
@@ -2787,6 +2795,8 @@ void AutoParam::stealNodes(ModelStackWithAutoParam const* modelStack, int32_t po
 				int32_t sourceI = resultingIndexes[0];
 				int32_t stopAtI = resultingIndexes[1];
 				int32_t destI = 0;
+				// Explicit flag: inferring from stopAtI != numNodesToStealAfterWrap skips pass 2 when they coincide
+				bool doneAfterWrap = false;
 
 goAgain:
 				while (sourceI < stopAtI) {
@@ -2802,7 +2812,8 @@ goAgain:
 					destI++;
 				}
 
-				if (stopAtI != numNodesToStealAfterWrap) {
+				if (!doneAfterWrap) {
+					doneAfterWrap = true;
 					sourceI = 0;
 					stopAtI = numNodesToStealAfterWrap;
 					goto goAgain;

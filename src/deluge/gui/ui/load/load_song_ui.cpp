@@ -370,6 +370,11 @@ gotErrorAfterCreatingSong:
 
 	preLoadedSong->name.set(&enteredText);
 
+	// The Song is complete now, so a launch event may swap it in from here on. After that preLoadedSong is null, so
+	// keep our own pointer for loading the rest of its samples below.
+	Song* newSong = preLoadedSong;
+	preLoadedSongIsComplete = true;
+
 	Song* toDelete = currentSong;
 
 	if (playbackHandler.isEitherClockActive()) {
@@ -409,7 +414,7 @@ gotErrorAfterCreatingSong:
 		// rest of the samples which weren't needed right away. (though we might run out of RAM cos we haven't discarded
 		// all the old samples yet)
 		AudioEngine::logAction("g");
-		preLoadedSong->loadAllSamples(true);
+		newSong->loadAllSamples(true);
 		AudioEngine::logAction("h");
 
 		// If any more waiting required before the song swap actually happens, do that

@@ -3037,6 +3037,20 @@ void Sound::setNumUnison(int32_t newNum, ModelStackWithSoundFlags* modelStack) {
 		for (int32_t v = ends[0]; v < ends[1]; v++) {
 			Voice* thisVoice = AudioEngine::activeVoices.getVoice(v);
 
+			// Parts from oldNum up weren't set up by this Voice's note-on, so their state is stale or uninitialised
+			// (the count can also jump by more than one, e.g. with affect-entire on a kit).
+			for (int32_t u = std::max(oldNum, 1_i32); u < newNum; u++) {
+				for (int32_t s = 0; s < kNumSources; s++) {
+					VoiceUnisonPartSource& newPart = thisVoice->unisonParts[u].sources[s];
+					VoiceUnisonPartSource const& oldPart = thisVoice->unisonParts[oldNum - 1].sources[s];
+					bool needsOwnResources = sources[s].oscType == OscType::SAMPLE;
+					newPart.active = oldPart.active && !needsOwnResources;
+					newPart.oscPos = oldPart.oscPos;
+					newPart.phaseIncrementStoredValue = oldPart.phaseIncrementStoredValue;
+					newPart.carrierFeedback = oldPart.carrierFeedback;
+				}
+			}
+
 			if (synthMode == SynthMode::SUBTRACTIVE) {
 
 				for (int32_t s = 0; s < kNumSources; s++) {
@@ -3046,19 +3060,15 @@ void Sound::setNumUnison(int32_t newNum, ModelStackWithSoundFlags* modelStack) {
 					if (sourceEverActive && synthMode != SynthMode::FM && sources[s].oscType == OscType::SAMPLE
 					    && thisVoice->guides[s].audioFileHolder && thisVoice->guides[s].audioFileHolder->audioFile) {
 
-						// For samples, set the current play pos for the new unison part, if num unison went up
-						if (newNum > oldNum) {
+						// For samples, set the current play pos for each new unison part, if num unison went up
+						for (int32_t u = std::max(oldNum, 1_i32); u < newNum; u++) {
 
-							VoiceUnisonPartSource* newPart = &thisVoice->unisonParts[oldNum].sources[s];
+							VoiceUnisonPartSource* newPart = &thisVoice->unisonParts[u].sources[s];
 							VoiceUnisonPartSource* oldPart = &thisVoice->unisonParts[oldNum - 1].sources[s];
 
 							newPart->active = oldPart->active;
 
 							if (newPart->active) {
-								newPart->oscPos = oldPart->oscPos;
-								newPart->phaseIncrementStoredValue = oldPart->phaseIncrementStoredValue;
-								newPart->carrierFeedback = oldPart->carrierFeedback;
-
 								newPart->voiceSample = AudioEngine::solicitVoiceSample();
 								if (!newPart->voiceSample) {
 									newPart->active = false;
@@ -3084,9 +3094,11 @@ void Sound::setNumUnison(int32_t newNum, ModelStackWithSoundFlags* modelStack) {
 								}
 							}
 						}
-						else if (newNum < oldNum) {
+
+						// Release the removed parts' samples, if num unison went down
+						for (int32_t u = newNum; u < oldNum; u++) {
 							for (int32_t l = 0; l < kNumClustersLoadedAhead; l++) {
-								thisVoice->unisonParts[newNum].sources[s].unassign(false);
+								thisVoice->unisonParts[u].sources[s].unassign(false);
 							}
 						}
 					}

@@ -3261,15 +3261,28 @@ bool InstrumentClip::deleteSoundsWhichWontSound(Song* song) {
 				// OI!! Don't nest any of those conditions inside other if statements. We need the "else" below to take
 				// effect. Thanks
 
-				// We'd ultimately love to just delete the Drum. But beware that multiple NoteRows in different Clips
-				// may have the same Drum. We used to just delete it, leading to a crash sometimes! Now, if we just do
-				// this for the active Clip, it should be ok right, cos no other Clip is going to be doing anything on
-				// its NoteRow?
+				// Check that no other surviving Clip of this Kit still has a NoteRow pointing at this Drum.
+				bool drumUsedElsewhere = false;
 				if (clipIsActive && noteRow->drum) {
+					ClipArray* clipArrays[2] = {&song->sessionClips, &song->arrangementOnlyClips};
+					for (ClipArray* clipArray : clipArrays) {
+						for (int32_t c = 0; c < clipArray->getNumElements(); c++) {
+							Clip* other = clipArray->getClipAtIndex(c);
+							if (other != this && other->output == output
+							    && static_cast<InstrumentClip*>(other)->getNoteRowForDrum(noteRow->drum) != nullptr) {
+								drumUsedElsewhere = true;
+								break;
+							}
+						}
+						if (drumUsedElsewhere) {
+							break;
+						}
+					}
+				}
+				if (clipIsActive && noteRow->drum && !drumUsedElsewhere) {
 
-					if (ALPHA_OR_BETA_VERSION && noteRow->drum->type == DrumType::SOUND
-					    && ((SoundDrum*)noteRow->drum)->hasAnyVoices()) {
-						FREEZE_WITH_ERROR("E176");
+					if (noteRow->drum->type == DrumType::SOUND && ((SoundDrum*)noteRow->drum)->hasAnyVoices()) {
+						((SoundDrum*)noteRow->drum)->unassignAllVoices();
 					}
 
 					Drum* drum = noteRow->drum;

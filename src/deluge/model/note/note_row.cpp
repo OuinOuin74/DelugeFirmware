@@ -440,7 +440,11 @@ addNewNote:
 					newLength = note->length + squareStart + squareWidth - noteEnd;
 				}
 
+				// When wrap-editing, complexSetNoteLength() rebuilds the note array and can free the old one, so find
+				// the note again by its position (which doesn't change) rather than keep the old pointer.
+				int32_t notePos = note->pos;
 				complexSetNoteLength(note, newLength, modelStack, action);
+				note = notes.getElement(notes.search(notePos, GREATER_OR_EQUAL));
 
 				*firstNote = *lastNote = note;
 
@@ -3015,6 +3019,10 @@ void NoteRow::resumePlayback(ModelStackWithNoteRow* modelStack, bool clipMayMake
 // TODO: make this compatible with reverse playback
 void NoteRow::silentlyResumePlayback(ModelStackWithNoteRow* modelStack) {
 
+	if (!notes.getNumElements()) {
+		return; // No notes, so the play-pos can't be inside one
+	}
+
 	int32_t effectiveCurrentPos = modelStack->getLastProcessedPos(); // Why did we not opt for the "actual" one?
 
 	// See if our play-pos is inside of a note
@@ -3893,7 +3901,8 @@ Error NoteRow::appendNoteRow(ModelStackWithNoteRow* thisModelStack, ModelStackWi
 	}
 
 	// Deal with single droning note case - but don't do this for samples in CUT or STRETCH mode
-	if (numToInsert == 1 && notes.getElement(0)->length == otherNoteRowLength) {
+	// (This row can be empty - then there's no note of ours to extend, so take the normal path)
+	if (numToInsert == 1 && notes.getNumElements() && notes.getElement(0)->length == otherNoteRowLength) {
 		Sound* sound = NULL;
 		ParamManagerForTimeline* paramManagerNow = NULL;
 

@@ -140,6 +140,10 @@ void VoiceSample::setupCacheLoopPoints(SamplePlaybackGuide* guide, Sample* sampl
 		        ? loopStartPointBytesRaw - sample->audioDataStartPosBytes
 		        : sample->audioDataStartPosBytes + sample->audioDataLengthBytes - loopStartPointBytesRaw - 1;
 		int32_t loopStartPointSamples = loopStartPointBytes / bytesPerSample - cache->skipSamplesAtStart;
+		// The cache starts at the start marker. A loop start before that would land before the start of the cache.
+		if (loopStartPointSamples < 0) {
+			loopStartPointSamples = 0;
+		}
 
 		// Loop end point
 		int32_t loopEndPointBytesRaw = guide->getLoopEndPlaybackAtByte();

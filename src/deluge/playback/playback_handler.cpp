@@ -1260,6 +1260,7 @@ void PlaybackHandler::doSongSwap(bool preservePlayPosition) {
 	currentSong = preLoadedSong;
 	AudioEngine::mustUpdateReverbParamsBeforeNextRender = true;
 	preLoadedSong = NULL;
+	preLoadedSongIsComplete = false;
 	loadSongUI.deletedPartsOfOldSong = false;
 
 	currentSong->sendAllMIDIPGMs();

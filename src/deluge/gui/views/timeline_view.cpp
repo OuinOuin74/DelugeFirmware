@@ -243,7 +243,7 @@ void TimelineView::displayNumberOfBarsAndBeats(uint32_t number, uint32_t quantiz
 	}
 
 	if (display->haveOLED()) {
-		char text[15];
+		char text[40];
 		intToString(whichBar, text);
 		char* pos = strchr(text, 0);
 		*(pos++) = ':';

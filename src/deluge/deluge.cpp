@@ -90,6 +90,7 @@ extern "C" void disk_timerproc(UINT msPassed);
 
 Song* currentSong = NULL;
 Song* preLoadedSong = NULL;
+bool preLoadedSongIsComplete = false;
 
 bool sdRoutineLock = true;
 
