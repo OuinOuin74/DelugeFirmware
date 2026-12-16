@@ -494,6 +494,10 @@ cantReadData:
 				bytePos += byteIncrement;
 			}
 
+			// The getCluster() calls above can load from the card, which yields - and while this Sample is being
+			// recorded, the audio routine can add SampleClusters to it then, which can move the array
+			sampleCluster = sample->clusters.getElement(clusterIndexToDo);
+
 			// If we just looked at the length of one entire cluster...
 			if (investigatingAWholeCluster) {
 

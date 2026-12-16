@@ -492,7 +492,6 @@ bool ResizeableArray::ensureEnoughSpaceAllocated(int32_t numAdditionalElementsNe
 	int32_t newNum = numElements + numAdditionalElementsNeeded;
 
 	void* __restrict__ oldMemory = memory;
-	void* __restrict__ oldMemoryAllocationStart = memoryAllocationStart;
 	int32_t oldMemoryStart = memoryStart;
 	int32_t oldMemorySize = memorySize;
 
@@ -574,9 +573,9 @@ getBrandNewMemory:
 
 allocationFail:
 
-			// Put everything back how it was and get out
+			// Put the view of the elements back how it was and get out. Keep memoryAllocationStart: an extend()
+			// above may have grown the block to the left, so restoring the old value would later free an interior ptr.
 			memory = oldMemory;
-			memoryAllocationStart = oldMemoryAllocationStart;
 			memoryStart = oldMemoryStart;
 			memorySize = oldMemorySize;
 

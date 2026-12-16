@@ -318,6 +318,14 @@ bool SampleLowLevelReader::assignClusters(SamplePlaybackGuide* guide, Sample* sa
 
 	for (int32_t l = 0; l < kNumClustersLoadedAhead; l++) {
 
+		// The loop only stops early at the final Cluster, which isn't always ahead of the start, so don't walk off
+		if (clusterIndex < 0 || clusterIndex >= sample->clusters.getNumElements()) {
+			if (l == 0) {
+				return false;
+			}
+			break;
+		}
+
 		// Grab it.
 		clusters[l] = sample->clusters.getElement(clusterIndex)
 		                  ->getCluster(sample, clusterIndex, CLUSTER_ENQUEUE, priorityRating);

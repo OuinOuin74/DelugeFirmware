@@ -488,6 +488,13 @@ inline RGB drawSquare(const RGB& squareColour, int32_t intensity, const RGB& squ
 	int32_t adjustedPresetValue =
 	    multiply_32x32_rshift32(presetValue, interpolateTable(adjustment & 67108863, 26, expTableSmall));
 
+	// increaseMagnitudeAndSaturate() only saturates correctly for shifts up to 20: beyond that its saturation
+	// leaves too many bits for the shift, wrapping round (e.g. negative filter frequency before tanTable).
+	if (magnitudeIncrease > 20) [[unlikely]] {
+		int64_t shifted = static_cast<int64_t>(adjustedPresetValue) << std::min<int32_t>(magnitudeIncrease, 32);
+		return static_cast<int32_t>(std::clamp<int64_t>(shifted, INT32_MIN, INT32_MAX));
+	}
+
 	return increaseMagnitudeAndSaturate(adjustedPresetValue, magnitudeIncrease);
 }
 

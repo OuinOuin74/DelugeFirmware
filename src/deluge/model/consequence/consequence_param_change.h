@@ -33,4 +33,9 @@ public:
 	};
 	AutoParamState state;
 	ConsequenceParamChange* nextParam = nullptr;
+
+private:
+	// True if the param lives in the ParamManager of modelStack's NoteRow (kit row params, note expression)
+	bool paramsBelongToNoteRow;
+	bool refreshNoteRowPointers();
 };

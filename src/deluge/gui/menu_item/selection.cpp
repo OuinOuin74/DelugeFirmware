@@ -11,7 +11,13 @@ void Selection::drawValue() {
 	}
 	if (display->have7SEG()) {
 		const auto options = this->getOptions();
-		display->setScrollingText(options[this->getValue()].data());
+		int32_t value = this->getValue();
+		if (value >= 0 && value < (int32_t)options.size()) {
+			display->setScrollingText(options[value].data());
+		}
+		else {
+			display->setText("", false, false);
+		}
 	}
 }
 
