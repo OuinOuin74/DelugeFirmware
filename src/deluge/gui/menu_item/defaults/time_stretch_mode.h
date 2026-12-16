@@ -35,7 +35,7 @@ public:
 		using enum l10n::String;
 		return {
 		    l10n::getView(STRING_FOR_TIME_STRETCH_CLASSIC),
-		    l10n::getView(STRING_FOR_TIME_STRETCH_SPECTRAL),
+		    l10n::getView(STRING_FOR_TIME_STRETCH_HQ),
 		};
 	}
 };

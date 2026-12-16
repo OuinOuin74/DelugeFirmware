@@ -485,7 +485,7 @@ PLACE_SDRAM_DATA Language seven_segment{
 
         {STRING_FOR_DEFAULT_TIME_STRETCH, "STRC"},
         {STRING_FOR_TIME_STRETCH_CLASSIC, "CLAS"},
-        {STRING_FOR_TIME_STRETCH_SPECTRAL, "SPEC"},
+        {STRING_FOR_TIME_STRETCH_HQ, "HQ"},
     },
     &built_in::english,
 };

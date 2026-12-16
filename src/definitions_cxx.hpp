@@ -985,7 +985,7 @@ struct RecorderConfig {
 
 enum class TimeStretchMode : uint8_t {
 	CLASSIC = 0,
-	SPECTRAL = 1,
+	HQ = 1,
 };
 constexpr uint8_t kNumTimeStretchModes = 2;
 

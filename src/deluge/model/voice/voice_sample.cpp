@@ -17,8 +17,8 @@
 
 #include "model/voice/voice_sample.h"
 #include "definitions_cxx.hpp"
-#include "dsp/timestretch/spectral_stretcher.h"
 #include "dsp/timestretch/time_stretcher.h"
+#include <cmath>
 #include "io/debug/log.h"
 #include "memory/general_memory_allocator.h"
 #include "model/sample/sample.h"
@@ -352,8 +352,7 @@ bool VoiceSample::weShouldBeTimeStretchingNow(Sample* sample, SamplePlaybackGuid
 	// Otherwise, go real easy on CPU
 	int32_t maxNumSamplesToProcess = numSamples * ((cache && writingToCache) ? 32 : 6);
 
-	if (timeStretchRatio != kMaxSampleValue
-	    && !(timeStretcher->spectralStretcher && timeStretcher->spectralStretcher->isFullyActive())) {
+	if (timeStretchRatio != kMaxSampleValue && !timeStretcher->hqMode) {
 		sample->fillPercCache(timeStretcher, playSample, playSample + (phaseIncrement >> 10) * playDirection,
 		                      playDirection, maxNumSamplesToProcess);
 	}
@@ -569,10 +568,7 @@ bool VoiceSample::render(SamplePlaybackGuide* guide, int32_t* __restrict__ outpu
 				}
 				else
 #endif
-				if (timeStretcher->isSpectral()) {
-					canExit = false;
-				}
-				else {
+				{
 					canExit = (currentPlayPos == timeStretcher->olderPartReader.currentPlayPos
 					           && (!guide->sequenceSyncLengthTicks || !guide->getNumSamplesLaggingBehindSync(this)));
 				}
@@ -1182,36 +1178,6 @@ readTimestretched:
 			// Now, perform the actual time stretching on the contents of the bands
 			GeneralMemoryAllocator::get().checkStack("timestretch");
 
-			SpectralStretcher* spectral = timeStretcher->spectralStretcher;
-			if (spectral && spectral->isFullyActive()) {
-				int64_t spectralPosBig = timeStretcher->samplePosBig;
-				spectral->render(timeStretchResultWritePos, sample, guide, spectralPosBig,
-				                 numSamplesThisTimestretchedRead, sampleSourceNumChannels,
-				                 numChannelsInTimeStretchResult, combinedIncrement, phaseIncrement, playDirection,
-				                 loopingType, priorityRating, (cache != NULL), amplitude, amplitudeIncrement);
-				timeStretcher->samplePosBig =
-				    spectralPosBig + (int64_t)combinedIncrement * numSamplesThisTimestretchedRead * playDirection;
-				if (!cache) {
-					amplitude += amplitudeIncrement * numSamplesThisTimestretchedRead;
-				}
-				numSamplesThisUncachedRead -= numSamplesThisTimestretchedRead;
-				if (numSamplesThisUncachedRead) {
-					timeStretchResultWritePos += numSamplesThisTimestretchedRead * numChannelsInTimeStretchResult;
-					goto readTimestretched;
-				}
-			}
-			else {
-			if (spectral) {
-				if (!spectral->isWarmedUp()) {
-					numSamplesThisTimestretchedRead =
-					    std::min(numSamplesThisTimestretchedRead, spectral->getWarmupSamplesRemaining());
-				}
-				else if (spectral->isInHandover()) {
-					numSamplesThisTimestretchedRead =
-					    std::min(numSamplesThisTimestretchedRead, spectral->getHandoverSamplesRemaining());
-				}
-			}
-
 			if (timeStretcher->playHeadStillActive[PLAY_HEAD_NEWER]) {
 
 				bool wantToDoHopNow = (timeStretcher->samplesTilHopEnd <= 0);
@@ -1306,45 +1272,79 @@ readTimestretched:
 				preCacheAmplitudeIncrement = amplitudeIncrement >> 1;
 			}
 
-			// During spectral handover crossfade, fade the native classic attack head down smoothly
-			if (spectral && spectral->isInHandover() && numSamplesThisTimestretchedRead > 0) {
-				double wStart = static_cast<double>(spectral->getNativeHandoverGainAt(0));
-				double wEnd = static_cast<double>(spectral->getNativeHandoverGainAt(numSamplesThisTimestretchedRead));
-				double ampStartD = static_cast<double>(preCacheAmplitude) * wStart;
-				double ampEndD =
-				    (static_cast<double>(preCacheAmplitude)
-				     + static_cast<double>(preCacheAmplitudeIncrement) * numSamplesThisTimestretchedRead)
-				    * wEnd;
-				int32_t ampStart = static_cast<int32_t>(std::clamp(ampStartD, -2147483648.0, 2147483647.0));
-				int32_t ampEnd = static_cast<int32_t>(std::clamp(ampEndD, -2147483648.0, 2147483647.0));
-				preCacheAmplitude = ampStart;
-				preCacheAmplitudeIncrement = (ampEnd - ampStart) / numSamplesThisTimestretchedRead;
-			}
-
 			// If the older play-head is still fading out, which means we need to work out the crossfade envelope too...
 			if (olderPlayHeadAudibleHere) {
+				if (timeStretcher->hqMode) {
+					// HQ mode: raised-cosine (Hann) crossfade with correlation-adaptive RMS normalization.
+					// At r=1 (phase-locked tonal) sum = 1.0 (no swell); at r=0 (uncorrelated reverb/chords)
+					// constant-power curve eliminates the -3 dB mid-crossfade loudness dip.
+					constexpr float kInvMaxSample = 1.0f / static_cast<float>(kMaxSampleValue);
+					constexpr float kPi = 3.14159265f;
+					const float r = std::clamp(static_cast<float>(timeStretcher->crossfadeCorrelationQ15)
+					                               * (1.0f / 32767.0f),
+					                           0.0f, 1.0f);
 
-				// Use linear crossfades. These sound less jarring when doing short hops. Square root ones sound better
-				// for longer hops, with more difference in material between hops (i.e. time more stretched)
-				int32_t newerHopAmplitudeNow = timeStretcher->crossfadeProgress << 7;
-				int32_t olderHopAmplitudeNow = 2147483647 - newerHopAmplitudeNow;
+					auto evalHqWeights = [r](float p, float& wNew, float& wOld) {
+						float t = 0.5f * (1.0f - std::cos(kPi * p));
+						float wn = t;
+						float wo = 1.0f - t;
+						float normSq = wn * wn + wo * wo + 2.0f * r * wn * wo;
+						float invNorm = (normSq > 1e-6f) ? (1.0f / std::sqrt(normSq)) : 1.0f;
+						wNew = wn * invNorm;
+						wOld = wo * invNorm;
+					};
 
-				timeStretcher->crossfadeProgress += timeStretcher->crossfadeIncrement * numSamplesThisTimestretchedRead;
+					float p0 = std::min(static_cast<float>(timeStretcher->crossfadeProgress) * kInvMaxSample, 1.0f);
+					timeStretcher->crossfadeProgress +=
+					    timeStretcher->crossfadeIncrement * numSamplesThisTimestretchedRead;
+					float p1 = std::min(static_cast<float>(timeStretcher->crossfadeProgress) * kInvMaxSample, 1.0f);
 
-				int32_t newerHopAmplitudeAfter = lshiftAndSaturate<7>(timeStretcher->crossfadeProgress);
+					float wNew0, wOld0, wNew1, wOld1;
+					evalHqWeights(p0, wNew0, wOld0);
+					evalHqWeights(p1, wNew1, wOld1);
 
-				int32_t newerHopAmplitudeIncrement =
-				    (int32_t)(newerHopAmplitudeAfter - newerHopAmplitudeNow) / (int32_t)numSamplesThisTimestretchedRead;
-				int32_t olderHopAmplitudeIncrement = -newerHopAmplitudeIncrement;
+					double baseAmp0 = static_cast<double>(preCacheAmplitude);
+					double baseAmp1 = baseAmp0
+					                  + static_cast<double>(preCacheAmplitudeIncrement)
+					                        * numSamplesThisTimestretchedRead;
 
-				int32_t hopAmplitudeChange = multiply_32x32_rshift32(preCacheAmplitude, newerHopAmplitudeIncrement)
-				                             << 1;
+					newerSourceAmplitudeNow =
+					    static_cast<int32_t>(std::clamp(baseAmp0 * wNew0, -2147483648.0, 2147483647.0));
+					int32_t newerAmpAfter =
+					    static_cast<int32_t>(std::clamp(baseAmp1 * wNew1, -2147483648.0, 2147483647.0));
+					newerAmplitudeIncrementNow =
+					    (newerAmpAfter - newerSourceAmplitudeNow) / numSamplesThisTimestretchedRead;
 
-				newerAmplitudeIncrementNow = preCacheAmplitudeIncrement + hopAmplitudeChange;
-				newerSourceAmplitudeNow = multiply_32x32_rshift32(preCacheAmplitude, newerHopAmplitudeNow) << 1;
+					olderSourceAmplitudeNow =
+					    static_cast<int32_t>(std::clamp(baseAmp0 * wOld0, -2147483648.0, 2147483647.0));
+					int32_t olderAmpAfter =
+					    static_cast<int32_t>(std::clamp(baseAmp1 * wOld1, -2147483648.0, 2147483647.0));
+					olderAmplitudeIncrementNow =
+					    (olderAmpAfter - olderSourceAmplitudeNow) / numSamplesThisTimestretchedRead;
+				}
+				else {
+					// Classic mode: original linear crossfade (100% preserved sonic signature)
+					int32_t newerHopAmplitudeNow = timeStretcher->crossfadeProgress << 7;
+					int32_t olderHopAmplitudeNow = 2147483647 - newerHopAmplitudeNow;
 
-				olderAmplitudeIncrementNow = preCacheAmplitudeIncrement - hopAmplitudeChange;
-				olderSourceAmplitudeNow = multiply_32x32_rshift32(preCacheAmplitude, olderHopAmplitudeNow) << 1;
+					timeStretcher->crossfadeProgress +=
+					    timeStretcher->crossfadeIncrement * numSamplesThisTimestretchedRead;
+
+					int32_t newerHopAmplitudeAfter = lshiftAndSaturate<7>(timeStretcher->crossfadeProgress);
+
+					int32_t newerHopAmplitudeIncrement = (int32_t)(newerHopAmplitudeAfter - newerHopAmplitudeNow)
+					                                     / (int32_t)numSamplesThisTimestretchedRead;
+					int32_t olderHopAmplitudeIncrement = -newerHopAmplitudeIncrement;
+
+					int32_t hopAmplitudeChange = multiply_32x32_rshift32(preCacheAmplitude, newerHopAmplitudeIncrement)
+					                             << 1;
+
+					newerAmplitudeIncrementNow = preCacheAmplitudeIncrement + hopAmplitudeChange;
+					newerSourceAmplitudeNow = multiply_32x32_rshift32(preCacheAmplitude, newerHopAmplitudeNow) << 1;
+
+					olderAmplitudeIncrementNow = preCacheAmplitudeIncrement - hopAmplitudeChange;
+					olderSourceAmplitudeNow = multiply_32x32_rshift32(preCacheAmplitude, olderHopAmplitudeNow) << 1;
+				}
 			}
 
 			// Or, if we're just hearing the newer play-head
@@ -1463,29 +1463,6 @@ readOlderHeadUnbuffered:
 
 headsFinishedReading:
 
-			if (spectral) {
-				if (!spectral->isWarmedUp()) {
-					int64_t posAfter =
-					    timeStretcher->samplePosBig
-					    + (int64_t)combinedIncrement * numSamplesThisTimestretchedRead * playDirection;
-					spectral->stepWarmup(sample, guide, posAfter, numSamplesThisTimestretchedRead, combinedIncrement,
-					                     phaseIncrement, playDirection, loopingType, priorityRating);
-				}
-				else if (spectral->isInHandover()) {
-					int64_t spectralPosBig = timeStretcher->samplePosBig;
-					spectral->render(timeStretchResultWritePos, sample, guide, spectralPosBig,
-					                 numSamplesThisTimestretchedRead, sampleSourceNumChannels,
-					                 numChannelsInTimeStretchResult, combinedIncrement, phaseIncrement, playDirection,
-					                 loopingType, priorityRating, (cache != NULL), amplitude, amplitudeIncrement);
-					if (spectral->isFullyActive()) {
-						timeStretcher->unassignAllReasonsForPercLookahead();
-						timeStretcher->unassignAllReasonsForPercCacheClusters();
-						timeStretcher->unassignAllReasonsForHopBack();
-						timeStretcher->olderPartReader.unassignAllReasons(false);
-					}
-				}
-			}
-
 			timeStretcher->samplePosBig += (int64_t)combinedIncrement * numSamplesThisTimestretchedRead * playDirection;
 
 #if TIME_STRETCH_ENABLE_BUFFER
@@ -1533,7 +1510,6 @@ headsFinishedReading:
 			if (numSamplesThisUncachedRead) {
 				timeStretchResultWritePos += numSamplesThisTimestretchedRead * numChannelsInTimeStretchResult;
 				goto readTimestretched;
-			}
 			}
 
 			// If we were writing to a temp buffer instead of the output buffer because we need to cache,

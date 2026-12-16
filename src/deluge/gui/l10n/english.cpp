@@ -932,7 +932,7 @@ PLACE_SDRAM_DATA Language english{
 
         {STRING_FOR_DEFAULT_TIME_STRETCH, "Time Stretch"},
         {STRING_FOR_TIME_STRETCH_CLASSIC, "Classic"},
-        {STRING_FOR_TIME_STRETCH_SPECTRAL, "Spectral"},
+        {STRING_FOR_TIME_STRETCH_HQ, "HQ"},
     },
 };
 } // namespace deluge::l10n::built_in

@@ -17,7 +17,6 @@
 
 #include "dsp/timestretch/time_stretcher.h"
 #include "definitions_cxx.hpp"
-#include "dsp/timestretch/spectral_stretcher.h"
 #include "io/debug/log.h"
 #include "memory/memory_allocator_interface.h"
 #include "model/sample/sample.h"
@@ -31,6 +30,7 @@
 #include "storage/cluster/cluster.h"
 #include "storage/flash_storage.h"
 #include "util/functions.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -53,7 +53,8 @@ bool TimeStretcher::init(Sample* sample, VoiceSample* voiceSample, SamplePlaybac
 		clustersForHopBack[l] = NULL;
 	}
 	clusterForHopRetry = NULL;
-	spectralStretcher = NULL;
+	hqMode = (!fudgingNumSamplesTilLoop && FlashStorage::defaultTimeStretchMode == TimeStretchMode::HQ);
+	crossfadeCorrelationQ15 = 32767;
 
 	for (int32_t l = 0; l < 2; l++) {
 		percCacheClustersNearby[l] = NULL;
@@ -147,16 +148,6 @@ bool TimeStretcher::init(Sample* sample, VoiceSample* voiceSample, SamplePlaybac
 
 		updateClustersForHopBack(sample, getSamplePos(playDirection), timeStretchRatio, phaseIncrement, playDirection,
 		                         priorityRating);
-
-		if (FlashStorage::defaultTimeStretchMode == TimeStretchMode::SPECTRAL) {
-			SpectralStretcher* spectral = SpectralStretcher::acquire(numChannels);
-			if (spectral) {
-				uint64_t combinedIncrement = ((uint64_t)(uint32_t)timeStretchRatio * (uint32_t)phaseIncrement) >> 24;
-				spectral->start(sample, guide, newSamplePosBig, combinedIncrement, phaseIncrement, playDirection,
-				                loopingType, priorityRating);
-				spectralStretcher = spectral;
-			}
-		}
 	}
 
 	AudioEngine::logAction("---/");
@@ -169,23 +160,7 @@ void TimeStretcher::reInit(int64_t newSamplePosBig, SamplePlaybackGuide* guide, 
                            uint64_t combinedIncrement, int32_t playDirection, LoopType loopingType,
                            int32_t priorityRating) {
 
-	if (spectralStretcher && loopingType != LoopType::NONE) {
-		int32_t bytesPerSample = sample->byteDepth * sample->numChannels;
-		int32_t startByteRel =
-		    static_cast<int32_t>(guide->getBytePosToStartPlayback(true) - sample->audioDataStartPosBytes);
-		int32_t endByteRel =
-		    static_cast<int32_t>(guide->getBytePosToEndOrLoopPlayback() - sample->audioDataStartPosBytes);
-		int64_t loopLenSamples = (divide_round_negative(endByteRel, bytesPerSample)
-		                          - divide_round_negative(startByteRel, bytesPerSample))
-		                         * playDirection;
-		spectralStretcher->notifyLoopWrap(loopLenSamples, playDirection);
-	}
-
 	samplePosBig = newSamplePosBig;
-
-	if (spectralStretcher && spectralStretcher->isFullyActive()) {
-		return;
-	}
 
 	// Not quite sure if these two are necessary...
 	// unassignAllReasonsForPercLookahead();
@@ -203,10 +178,6 @@ void TimeStretcher::reInit(int64_t newSamplePosBig, SamplePlaybackGuide* guide, 
 }
 
 void TimeStretcher::beenUnassigned() {
-	if (spectralStretcher) {
-		spectralStretcher->release();
-		spectralStretcher = NULL;
-	}
 	unassignAllReasonsForPercLookahead();
 	unassignAllReasonsForPercCacheClusters();
 	unassignAllReasonsForHopBack();
@@ -294,6 +265,43 @@ const int16_t randomFine[] = {
     0                                // +12
 };
 
+// Enhanced WSOLA (HQ) mode tables: tighter grains (no 250 ms echo), smooth non-overflowing
+// raised-cosine crossfade ratios (strictly <= 120), and minimal jitter thanks to true stereo NCC.
+const int16_t minHopSizeHqCoarse[] = {1600, 2000, 2600, 1000, 500};
+const int16_t minHopSizeHqFine[] = {
+    2000, 2100, 2200, 2300, 2400, 2500, 2600, 2600, // -12 .. -1.5
+    2600, 2400, 2100, 1800, 1500, 1350, 1200, 1100, // +0  .. +10.5
+    1000                                             // +12
+};
+
+const int16_t maxHopSizeHqCoarse[] = {3600, 4400, 6600, 2800, 1600};
+const int16_t maxHopSizeHqFine[] = {
+    4400, 4600, 4900, 5200, 5500, 5800, 6200, 6400, // -12 .. -1.5
+    6600, 5600, 4900, 4300, 3800, 3500, 3250, 3000, // +0  .. +10.5
+    2800                                             // +12
+};
+
+const int16_t crossfadeProportionalHqCoarse[] = {120, 115, 70, 50, 40};
+const int16_t crossfadeProportionalHqFine[] = {
+    115, 112, 108, 104, 98, 92, 84, 76, // -12 .. -1.5
+    70,  72,  68,  64,  60, 57, 54, 52, // +0  .. +10.5
+    50                                  // +12
+};
+
+const int16_t crossfadeAbsoluteHqCoarse[] = {64, 64, 80, 48, 32};
+const int16_t crossfadeAbsoluteHqFine[] = {
+    64, 64, 64, 64, 68, 72, 76, 80, // -12 .. -1.5
+    80, 76, 72, 68, 64, 60, 56, 52, // +0  .. +10.5
+    48                               // +12
+};
+
+const int16_t randomHqCoarse[] = {28, 24, 0, 0, 0};
+const int16_t randomHqFine[] = {
+    24, 20, 16, 12, 8, 6, 4, 2, // -12 .. -1.5
+    0,  0,  0,  0,  0, 0, 0, 0, // +0  .. +10.5
+    0                           // +12
+};
+
 /*
 const int16_t lookaheadCoarse[] = {1100, 1000, 1000, 0, 0};
 const int16_t lookaheadFine[] = {
@@ -313,7 +321,7 @@ struct HopParams {
 	int32_t randomElement;
 };
 
-HopParams getHopParams(int32_t timeStretchRatio) {
+HopParams getHopParams(int32_t timeStretchRatio, bool hq) {
 	int32_t speedLog = quickLog(timeStretchRatio);
 
 	HopParams params;
@@ -324,11 +332,17 @@ HopParams getHopParams(int32_t timeStretchRatio) {
 	if (speedLog >= (800 << 20) && speedLog < (864 << 20)) {
 		int32_t position = speedLog - (800 << 20);
 
-		params.minBeamWidth = interpolateTableSigned(position, 26, minHopSizeFine, 4) >> 16;
-		params.maxBeamWidth = interpolateTableSigned(position, 26, maxHopSizeFine, 4) >> 16;
-		params.crossfadeProportional = interpolateTableSigned(position, 26, crossfadeProportionalFine, 4) << 8;
-		params.crossfadeAbsolute = interpolateTableSigned(position, 26, crossfadeAbsoluteFine, 4) >> 16;
-		params.randomElement = interpolateTableSigned(position, 26, randomFine, 4);
+		const int16_t* minTbl = hq ? minHopSizeHqFine : minHopSizeFine;
+		const int16_t* maxTbl = hq ? maxHopSizeHqFine : maxHopSizeFine;
+		const int16_t* xfPropTbl = hq ? crossfadeProportionalHqFine : crossfadeProportionalFine;
+		const int16_t* xfAbsTbl = hq ? crossfadeAbsoluteHqFine : crossfadeAbsoluteFine;
+		const int16_t* randTbl = hq ? randomHqFine : randomFine;
+
+		params.minBeamWidth = interpolateTableSigned(position, 26, minTbl, 4) >> 16;
+		params.maxBeamWidth = interpolateTableSigned(position, 26, maxTbl, 4) >> 16;
+		params.crossfadeProportional = interpolateTableSigned(position, 26, xfPropTbl, 4) << 8;
+		params.crossfadeAbsolute = interpolateTableSigned(position, 26, xfAbsTbl, 4) >> 16;
+		params.randomElement = interpolateTableSigned(position, 26, randTbl, 4);
 	}
 
 	// Or if outside of that...
@@ -348,14 +362,460 @@ HopParams getHopParams(int32_t timeStretchRatio) {
 			position = (128 << 20) - 1;
 		}
 
-		params.minBeamWidth = interpolateTableSigned(position, 27, minHopSizeCoarse, 2) >> 16;
-		params.maxBeamWidth = interpolateTableSigned(position, 27, maxHopSizeCoarse, 2) >> 16;
-		params.crossfadeProportional = interpolateTableSigned(position, 27, crossfadeProportionalCoarse, 2) << 8;
-		params.crossfadeAbsolute = interpolateTableSigned(position, 27, crossfadeAbsoluteCoarse, 2) >> 16;
-		params.randomElement = interpolateTableSigned(position, 27, randomCoarse, 2);
+		const int16_t* minTbl = hq ? minHopSizeHqCoarse : minHopSizeCoarse;
+		const int16_t* maxTbl = hq ? maxHopSizeHqCoarse : maxHopSizeCoarse;
+		const int16_t* xfPropTbl = hq ? crossfadeProportionalHqCoarse : crossfadeProportionalCoarse;
+		const int16_t* xfAbsTbl = hq ? crossfadeAbsoluteHqCoarse : crossfadeAbsoluteCoarse;
+		const int16_t* randTbl = hq ? randomHqCoarse : randomCoarse;
+
+		params.minBeamWidth = interpolateTableSigned(position, 27, minTbl, 2) >> 16;
+		params.maxBeamWidth = interpolateTableSigned(position, 27, maxTbl, 2) >> 16;
+		params.crossfadeProportional = interpolateTableSigned(position, 27, xfPropTbl, 2) << 8;
+		params.crossfadeAbsolute = interpolateTableSigned(position, 27, xfAbsTbl, 2) >> 16;
+		params.randomElement = interpolateTableSigned(position, 27, randTbl, 2);
 	}
 
 	return params;
+}
+
+// Static BSS scratch buffers for HQ Enhanced WSOLA (single-threaded audio routine, 0 stack, 0 heap)
+constexpr int32_t kHqNccWin = 256;
+constexpr int32_t kHqDecimShift = 2;
+constexpr int32_t kHqCoarseWin = kHqNccWin >> kHqDecimShift; // 64
+constexpr int32_t kHqMaxLag = 512;                           // ±512 samples (tracks down to 43 Hz)
+constexpr int32_t kHqCandMax = kHqNccWin + 2 * kHqMaxLag;    // 1280
+constexpr int32_t kHqCandDecimMax = kHqCandMax >> kHqDecimShift;
+constexpr int32_t kHqOnsetHalfWin = 64;
+constexpr int32_t kHqOnsetWin = kHqOnsetHalfWin * 2; // 128 samples (~2.9 ms)
+
+alignas(16) int16_t sHqRef[2][kHqNccWin];
+alignas(16) int16_t sHqCand[2][kHqCandMax];
+alignas(16) int16_t sHqRefDecim[2][kHqCoarseWin];
+alignas(16) int16_t sHqCandDecim[2][kHqCandDecimMax];
+
+// Reads `count` samples starting at sample index `startSample`, stepping by `playDirection` (+1 or -1),
+// scaled to 13-bit signed [-4096, +4095] so 256-tap NEON int32x4_t MACs cannot overflow.
+bool readScaledInt16Block(Sample* sample, int32_t startSample, int32_t count, int32_t playDirection,
+                          int32_t numChannels, int16_t* __restrict__ dstL, int16_t* __restrict__ dstR) {
+	if (count <= 0) {
+		return false;
+	}
+	int32_t endSample = startSample + (count - 1) * playDirection;
+	if (startSample < 0 || startSample >= (int32_t)sample->lengthInSamples || endSample < 0
+	    || endSample >= (int32_t)sample->lengthInSamples) {
+		return false;
+	}
+
+	const int32_t byteDepth = sample->byteDepth;
+	const int32_t bytesPerSample = byteDepth * numChannels;
+	const int32_t step = bytesPerSample * playDirection;
+	const int32_t clusterSize = audioFileManager.clusterSize;
+	const int32_t clusterMask = clusterSize - 1;
+	const int32_t clusterMag = audioFileManager.clusterSizeMagnitude;
+	const int32_t mask = sample->bitMask;
+
+	int32_t readByte = sample->audioDataStartPosBytes + startSample * bytesPerSample;
+	int32_t remaining = count;
+
+	while (remaining > 0) {
+		int32_t whichCluster = readByte >> clusterMag;
+		Cluster* cluster = sample->clusters.getElement(whichCluster)->cluster;
+		if (!cluster || !cluster->loaded) {
+			return false;
+		}
+
+		int32_t bytePosWithinCluster = readByte & clusterMask;
+		int32_t bytesLeftThisCluster = (playDirection == -1)
+		                                   ? (bytePosWithinCluster + bytesPerSample)
+		                                   : (clusterSize - bytePosWithinCluster + bytesPerSample - 1);
+
+		int32_t n = remaining;
+		if (n * bytesPerSample > bytesLeftThisCluster) {
+			n = (uint32_t)bytesLeftThisCluster / (uint8_t)bytesPerSample;
+			if (n <= 0) {
+				return false;
+			}
+		}
+
+		char const* __restrict__ p = &cluster->data[bytePosWithinCluster] - 4 + byteDepth;
+		if (numChannels == 2) {
+			for (int32_t i = 0; i < n; i++) {
+				*dstL++ = static_cast<int16_t>((*(int32_t const*)p & mask) >> 19);
+				*dstR++ = static_cast<int16_t>((*(int32_t const*)(p + byteDepth) & mask) >> 19);
+				p += step;
+			}
+		}
+		else {
+			for (int32_t i = 0; i < n; i++) {
+				*dstL++ = static_cast<int16_t>((*(int32_t const*)p & mask) >> 19);
+				p += step;
+			}
+		}
+
+		readByte += step * n;
+		remaining -= n;
+	}
+	return true;
+}
+
+#if defined(__ARM_NEON)
+inline void dotAndEnergyNeon(int16_t const* __restrict__ a, int16_t const* __restrict__ b, int32_t len,
+                             int64_t& dotOut, int64_t& energyBOut) {
+	int32x4_t accDotLo = vdupq_n_s32(0);
+	int32x4_t accDotHi = vdupq_n_s32(0);
+	int32x4_t accEnLo = vdupq_n_s32(0);
+	int32x4_t accEnHi = vdupq_n_s32(0);
+
+	// len is a multiple of 8 (64 coarse, 256 fine); values are in [-4096, +4095],
+	// so 32 MACs per lane stay strictly below 5.37e8 (combined 1.07e9 < INT32_MAX).
+	for (int32_t i = 0; i < len; i += 8) {
+		int16x8_t va = vld1q_s16(a + i);
+		int16x8_t vb = vld1q_s16(b + i);
+		int16x4_t vaLo = vget_low_s16(va);
+		int16x4_t vaHi = vget_high_s16(va);
+		int16x4_t vbLo = vget_low_s16(vb);
+		int16x4_t vbHi = vget_high_s16(vb);
+
+		accDotLo = vmlal_s16(accDotLo, vaLo, vbLo);
+		accDotHi = vmlal_s16(accDotHi, vaHi, vbHi);
+		accEnLo = vmlal_s16(accEnLo, vbLo, vbLo);
+		accEnHi = vmlal_s16(accEnHi, vbHi, vbHi);
+	}
+
+	int64x2_t sumDot64 = vpaddlq_s32(vaddq_s32(accDotLo, accDotHi));
+	int64x2_t sumEn64 = vpaddlq_s32(vaddq_s32(accEnLo, accEnHi));
+	dotOut += vgetq_lane_s64(sumDot64, 0) + vgetq_lane_s64(sumDot64, 1);
+	energyBOut += vgetq_lane_s64(sumEn64, 0) + vgetq_lane_s64(sumEn64, 1);
+}
+#else
+inline void dotAndEnergyNeon(int16_t const* __restrict__ a, int16_t const* __restrict__ b, int32_t len,
+                             int64_t& dotOut, int64_t& energyBOut) {
+	int64_t d = 0;
+	int64_t e = 0;
+	for (int32_t i = 0; i < len; i++) {
+		int32_t av = a[i];
+		int32_t bv = b[i];
+		d += av * bv;
+		e += bv * bv;
+	}
+	dotOut += d;
+	energyBOut += e;
+}
+#endif
+
+// Measures positive broadband + high-frequency onset energy at `centerSample` so splices avoid attacks
+// (kicks, snares, plucks, consonants) while allowing quiet decays and steady sustains.
+bool measureOnsetCost(Sample* sample, int32_t centerSample, int32_t playDirection, int32_t numChannels,
+                      int32_t& outCost) {
+	int32_t startSample = centerSample - kHqOnsetHalfWin * playDirection;
+	if (!readScaledInt16Block(sample, startSample, kHqOnsetWin, playDirection, numChannels, sHqRef[0], sHqRef[1])) {
+		return false;
+	}
+
+	int32_t eBefore = 0;
+	int32_t eAfter = 0;
+	int32_t hfBefore = 0;
+	int32_t hfAfter = 0;
+
+	for (int32_t ch = 0; ch < numChannels; ch++) {
+		int16_t const* __restrict__ buf = sHqRef[ch];
+		int32_t prev = buf[0];
+		eBefore += std::abs(prev);
+		for (int32_t i = 1; i < kHqOnsetHalfWin; i++) {
+			int32_t v = buf[i];
+			eBefore += std::abs(v);
+			hfBefore += std::abs(v - prev);
+			prev = v;
+		}
+		prev = buf[kHqOnsetHalfWin];
+		eAfter += std::abs(prev);
+		for (int32_t i = kHqOnsetHalfWin + 1; i < kHqOnsetWin; i++) {
+			int32_t v = buf[i];
+			eAfter += std::abs(v);
+			hfAfter += std::abs(v - prev);
+			prev = v;
+		}
+	}
+
+	int32_t posEnergyJump = std::max<int32_t>(0, eAfter - eBefore);
+	int32_t posHfJump = std::max<int32_t>(0, hfAfter - hfBefore);
+	outCost = posEnergyJump + posHfJump + (eAfter >> 3);
+	return true;
+}
+
+int32_t selectHqBeamWidth(Sample* sample, int64_t samplePos, int32_t minBeamWidth, int32_t maxBeamWidth,
+                          int32_t timeStretchRatio, int32_t playDirection, int32_t numChannels) {
+	if (maxBeamWidth <= minBeamWidth) {
+		return minBeamWidth;
+	}
+
+	constexpr int32_t kNumSteps = 12; // 13 candidates (i = 0..12, midpoint at i = 6)
+	int32_t bestBeamWidth = (minBeamWidth + maxBeamWidth) >> 1;
+	int32_t bestCost = 2147483647;
+	bool foundAny = false;
+	int32_t span = maxBeamWidth - minBeamWidth;
+
+	for (int32_t i = 0; i <= kNumSteps; i++) {
+		int32_t beamWidthNow = minBeamWidth + (int32_t)(((int64_t)span * i) / kNumSteps);
+		int32_t beamBackEdge =
+		    (int32_t)samplePos
+		    + (int32_t)(((int64_t)beamWidthNow * (timeStretchRatio - kMaxSampleValue)) >> 25) * playDirection;
+		int32_t beamFrontEdge =
+		    (int32_t)samplePos
+		    + (int32_t)(((uint64_t)beamWidthNow * (timeStretchRatio + kMaxSampleValue)) >> 25) * playDirection;
+
+		int32_t costBack = 0;
+		if (!measureOnsetCost(sample, beamBackEdge, playDirection, numChannels, costBack)) {
+			continue;
+		}
+
+		int32_t costFront = costBack;
+		measureOnsetCost(sample, beamFrontEdge, playDirection, numChannels, costFront);
+
+		// Prefer avoiding attacks at the immediate splice (2x weight) and grain end (1x weight),
+		// with a tiny midpoint tie-breaker for steady tones / silence.
+		int32_t totalCost = costBack * 2 + costFront + std::abs(i - (kNumSteps >> 1));
+		if (!foundAny || totalCost < bestCost) {
+			bestCost = totalCost;
+			bestBeamWidth = beamWidthNow;
+			foundAny = true;
+		}
+	}
+
+	return bestBeamWidth;
+}
+
+// 2-stage coarse-to-fine joint stereo Normalized Cross-Correlation (NCC) with parabolic sub-sample refinement.
+bool alignPhaseHq(Sample* sample, int32_t oldHeadBytePos, int32_t newHeadBytePos, int32_t crossfadeLengthSamplesSource,
+                  int32_t samplesTilHopEnd, int32_t phaseIncrement, int32_t playDirection, int32_t numChannels,
+                  int32_t olderOscPos, int32_t& outBestOffsetBytes, int32_t& outAdditionalOscPos,
+                  int16_t& outCorrelationQ15) {
+	if (oldHeadBytePos < (int32_t)sample->audioDataStartPosBytes
+	    || newHeadBytePos < (int32_t)sample->audioDataStartPosBytes) {
+		return false;
+	}
+
+	const int32_t bytesPerSample = sample->byteDepth * numChannels;
+	const int32_t oldSamplePos = (uint32_t)(oldHeadBytePos - sample->audioDataStartPosBytes) / (uint8_t)bytesPerSample;
+	const int32_t newSamplePos = (uint32_t)(newHeadBytePos - sample->audioDataStartPosBytes) / (uint8_t)bytesPerSample;
+	const int32_t halfXf = crossfadeLengthSamplesSource >> 1;
+	const int32_t oldMidSample = oldSamplePos + halfXf * playDirection;
+	const int32_t newMidSample = newSamplePos + halfXf * playDirection;
+	constexpr int32_t kHalfWin = kHqNccWin >> 1;
+
+	const int32_t refStartSample = oldMidSample - kHalfWin * playDirection;
+	if (!readScaledInt16Block(sample, refStartSample, kHqNccWin, playDirection, numChannels, sHqRef[0], sHqRef[1])) {
+		return false;
+	}
+
+	int64_t eRef = 0;
+	int64_t unusedDot = 0;
+	dotAndEnergyNeon(sHqRef[0], sHqRef[0], kHqNccWin, unusedDot, eRef);
+	if (numChannels == 2) {
+		dotAndEnergyNeon(sHqRef[1], sHqRef[1], kHqNccWin, unusedDot, eRef);
+	}
+	if (eRef < 64) {
+		outBestOffsetBytes = 0;
+		outAdditionalOscPos = 0;
+		outCorrelationQ15 = 32767;
+		return true;
+	}
+
+	int32_t rateLimit = std::min<int32_t>(kHqMaxLag, ((int32_t)sample->sampleRate / 43) >> 1);
+	int32_t hopLimit = std::max<int32_t>(64, (int32_t)(((int64_t)samplesTilHopEnd * (uint32_t)phaseIncrement) >> 26));
+	int32_t maxLag = std::clamp<int32_t>(std::min(rateLimit, hopLimit), 1, kHqMaxLag);
+
+	const int32_t baseSample = newMidSample - kHalfWin * playDirection;
+	const int32_t lenSamples = (int32_t)sample->lengthInSamples;
+	int32_t minLag, maxLagActual;
+	if (playDirection == 1) {
+		minLag = std::max<int32_t>(-maxLag, std::max<int32_t>(-baseSample, -newSamplePos));
+		maxLagActual =
+		    std::min<int32_t>(maxLag, std::min<int32_t>(lenSamples - kHqNccWin - baseSample, lenSamples - 1 - newSamplePos));
+	}
+	else {
+		const int32_t lastIdx = lenSamples - 1;
+		minLag = std::max<int32_t>(-maxLag, std::max<int32_t>(baseSample - lastIdx, newSamplePos - lastIdx));
+		maxLagActual = std::min<int32_t>(maxLag, std::min<int32_t>(baseSample - (kHqNccWin - 1), newSamplePos));
+	}
+
+	if (minLag > maxLagActual) {
+		return false;
+	}
+
+	const int32_t maxFineIdx = maxLagActual - minLag;
+	const int32_t totalCandSamples = maxFineIdx + kHqNccWin;
+	const int32_t candStartSample = baseSample + minLag * playDirection;
+	if (!readScaledInt16Block(sample, candStartSample, totalCandSamples, playDirection, numChannels, sHqCand[0],
+	                          sHqCand[1])) {
+		return false;
+	}
+
+	const float invMaxLag = 1.0f / static_cast<float>(std::max<int32_t>(1, maxLag));
+	const float eRefF = static_cast<float>(eRef);
+
+	auto evalFine = [&](int32_t idx, float& outR) -> float {
+		int64_t dot = 0;
+		int64_t eCand = 0;
+		dotAndEnergyNeon(sHqRef[0], &sHqCand[0][idx], kHqNccWin, dot, eCand);
+		if (numChannels == 2) {
+			dotAndEnergyNeon(sHqRef[1], &sHqCand[1][idx], kHqNccWin, dot, eCand);
+		}
+		if (eCand < 64) {
+			outR = 0.0f;
+			return -2.0f;
+		}
+		float r = static_cast<float>(dot) / std::sqrt(eRefF * static_cast<float>(eCand));
+		outR = r;
+		int32_t lag = idx + minLag;
+		return r - 0.02f * std::fabs(static_cast<float>(lag)) * invMaxLag;
+	};
+
+	int32_t bestIdx = std::clamp<int32_t>(-minLag, 0, maxFineIdx);
+	float bestR = 0.0f;
+	float bestScore = evalFine(bestIdx, bestR);
+
+	auto testFineRange = [&](int32_t lo, int32_t hi) {
+		lo = std::max<int32_t>(0, lo);
+		hi = std::min<int32_t>(maxFineIdx, hi);
+		for (int32_t idx = lo; idx <= hi; idx++) {
+			float r = 0.0f;
+			float sc = evalFine(idx, r);
+			if (sc > bestScore) {
+				bestScore = sc;
+				bestR = r;
+				bestIdx = idx;
+			}
+		}
+	};
+
+	const int32_t candDecimLen = totalCandSamples >> kHqDecimShift;
+	const int32_t numCoarseLags = candDecimLen - kHqCoarseWin + 1;
+
+	if (maxFineIdx <= 32 || numCoarseLags <= 4) {
+		// Small search window: exact full-resolution scan directly
+		testFineRange(0, maxFineIdx);
+	}
+	else {
+		// 4x boxcar anti-aliased decimation
+		for (int32_t ch = 0; ch < numChannels; ch++) {
+			int16_t const* __restrict__ src = sHqRef[ch];
+			int16_t* __restrict__ dst = sHqRefDecim[ch];
+			for (int32_t j = 0; j < kHqCoarseWin; j++) {
+				int32_t k = j << 2;
+				dst[j] = static_cast<int16_t>((src[k] + src[k + 1] + src[k + 2] + src[k + 3]) >> 2);
+			}
+
+			src = sHqCand[ch];
+			dst = sHqCandDecim[ch];
+			for (int32_t j = 0; j < candDecimLen; j++) {
+				int32_t k = j << 2;
+				dst[j] = static_cast<int16_t>((src[k] + src[k + 1] + src[k + 2] + src[k + 3]) >> 2);
+			}
+		}
+
+		int64_t eRefCoarse = 0;
+		unusedDot = 0;
+		dotAndEnergyNeon(sHqRefDecim[0], sHqRefDecim[0], kHqCoarseWin, unusedDot, eRefCoarse);
+		if (numChannels == 2) {
+			dotAndEnergyNeon(sHqRefDecim[1], sHqRefDecim[1], kHqCoarseWin, unusedDot, eRefCoarse);
+		}
+
+		if (eRefCoarse < (eRef >> 6) || eRefCoarse < 16) {
+			// Signal is predominantly high-frequency (period < 16 samples): search full-res locally around lag 0
+			int32_t centerIdx = std::clamp<int32_t>(-minLag, 0, maxFineIdx);
+			testFineRange(centerIdx - 24, centerIdx + 24);
+		}
+		else {
+			const float eRefCoarseF = static_cast<float>(eRefCoarse);
+			int32_t bestCoarse1 = -1;
+			float bestScore1 = -1e9f;
+			int32_t bestCoarse2 = -1;
+			float bestScore2 = -1e9f;
+
+			// Stage 1: scan ALL coarse lags (no premature zero-crossing abort), keeping top 2 separated peaks
+			for (int32_t c = 0; c < numCoarseLags; c++) {
+				int64_t dot = 0;
+				int64_t eCand = 0;
+				dotAndEnergyNeon(sHqRefDecim[0], &sHqCandDecim[0][c], kHqCoarseWin, dot, eCand);
+				if (numChannels == 2) {
+					dotAndEnergyNeon(sHqRefDecim[1], &sHqCandDecim[1][c], kHqCoarseWin, dot, eCand);
+				}
+				if (eCand < 16) {
+					continue;
+				}
+				float r = static_cast<float>(dot) / std::sqrt(eRefCoarseF * static_cast<float>(eCand));
+				int32_t lagApprox = (c << kHqDecimShift) + minLag;
+				float sc = r - 0.02f * std::fabs(static_cast<float>(lagApprox)) * invMaxLag;
+
+				if (sc > bestScore1) {
+					if (bestCoarse1 >= 0 && std::abs(c - bestCoarse1) >= 4 && bestScore1 > bestScore2) {
+						bestCoarse2 = bestCoarse1;
+						bestScore2 = bestScore1;
+					}
+					bestCoarse1 = c;
+					bestScore1 = sc;
+				}
+				else if ((bestCoarse1 < 0 || std::abs(c - bestCoarse1) >= 4) && sc > bestScore2) {
+					bestCoarse2 = c;
+					bestScore2 = sc;
+				}
+			}
+
+			// Stage 2: refine full 1-sample resolution (±5 samples) around top 2 coarse peaks
+			if (bestCoarse1 >= 0) {
+				int32_t c1 = bestCoarse1 << kHqDecimShift;
+				testFineRange(c1 - 5, c1 + 5);
+			}
+			if (bestCoarse2 >= 0) {
+				int32_t c2 = bestCoarse2 << kHqDecimShift;
+				testFineRange(c2 - 5, c2 + 5);
+			}
+		}
+	}
+
+	int32_t bestLag = bestIdx + minLag;
+	int32_t addOsc = 0;
+
+	if (phaseIncrement != kMaxSampleValue) {
+		float delta = 0.0f;
+		if (bestIdx > 0 && bestIdx < maxFineIdx) {
+			float rPrev = 0.0f;
+			float rNext = 0.0f;
+			evalFine(bestIdx - 1, rPrev);
+			evalFine(bestIdx + 1, rNext);
+			float denomPar = rPrev - 2.0f * bestR + rNext;
+			if (denomPar < -1e-6f) {
+				delta = std::clamp(0.5f * (rPrev - rNext) / denomPar, -0.5f, 0.5f);
+			}
+		}
+
+		int32_t fracPos = static_cast<int32_t>(std::lround(delta * static_cast<float>(kMaxSampleValue))) + olderOscPos;
+		if (fracPos < 0) {
+			if (bestLag > minLag) {
+				fracPos += kMaxSampleValue;
+				bestLag -= 1;
+			}
+			else {
+				fracPos = 0;
+			}
+		}
+		else if (fracPos >= kMaxSampleValue) {
+			if (bestLag < maxLagActual) {
+				fracPos -= kMaxSampleValue;
+				bestLag += 1;
+			}
+			else {
+				fracPos = kMaxSampleValue - 1;
+			}
+		}
+		addOsc = fracPos;
+	}
+
+	outBestOffsetBytes = bestLag * bytesPerSample * playDirection;
+	outAdditionalOscPos = addOsc;
+	outCorrelationQ15 = static_cast<int16_t>(std::lround(std::clamp(bestR, 0.0f, 1.0f) * 32767.0f));
+	return true;
 }
 } // namespace
 
@@ -435,8 +895,9 @@ bool TimeStretcher::hopEnd(SamplePlaybackGuide* guide, VoiceSample* voiceSample,
 		samplePos = getSamplePos(playDirection);
 	}
 
+	crossfadeCorrelationQ15 = 32767;
 	auto [minBeamWidth, maxBeamWidth, crossfadeProportional, crossfadeAbsolute, randomElement] =
-	    getHopParams(timeStretchRatio);
+	    getHopParams(timeStretchRatio, hqMode);
 
 	D_PRINTLN("maxBeamWidth:  %d", maxBeamWidth);
 
@@ -568,69 +1029,75 @@ bool TimeStretcher::hopEnd(SamplePlaybackGuide* guide, VoiceSample* voiceSample,
 
 		int32_t bestBeamWidth = (minBeamWidth + maxBeamWidth) >> 1;
 
-		int32_t beamPosAtTop = samplePos >> kPercBufferReductionMagnitude; // Pixellated
+		if (hqMode) {
+			bestBeamWidth = selectHqBeamWidth(sample, samplePos, minBeamWidth, maxBeamWidth, timeStretchRatio,
+			                                  playDirection, numChannels);
+		}
+		else {
+			int32_t beamPosAtTop = samplePos >> kPercBufferReductionMagnitude; // Pixellated
 
-		int32_t earliestPixellatedPos, latestPixellatedPos;
-		uint8_t* percCache =
-		    sample->prepareToReadPercCache(beamPosAtTop, playDirection, &earliestPixellatedPos, &latestPixellatedPos);
+			int32_t earliestPixellatedPos, latestPixellatedPos;
+			uint8_t* percCache = sample->prepareToReadPercCache(beamPosAtTop, playDirection, &earliestPixellatedPos,
+			                                                    &latestPixellatedPos);
 
-		if (percCache) {
+			if (percCache) {
 
-			int32_t furthestBackSearched = beamPosAtTop;
-			int32_t furthestForwardSearched = beamPosAtTop;
+				int32_t furthestBackSearched = beamPosAtTop;
+				int32_t furthestForwardSearched = beamPosAtTop;
 
-			int32_t totalPercussiveness = 0;
-			int32_t bestTotal = 0;
-			int32_t bestPixellatedBeamWidth = 1;
+				int32_t totalPercussiveness = 0;
+				int32_t bestTotal = 0;
+				int32_t bestPixellatedBeamWidth = 1;
 
-			for (uint32_t beamWidthNow = minBeamWidth; beamWidthNow < maxBeamWidth;
-			     beamWidthNow += kPercBufferReductionSize) {
+				for (uint32_t beamWidthNow = minBeamWidth; beamWidthNow < maxBeamWidth;
+				     beamWidthNow += kPercBufferReductionSize) {
 
-				int32_t beamBackEdge = beamPosAtTop
-				                       + (int32_t)(((int64_t)beamWidthNow * (timeStretchRatio - kMaxSampleValue))
-				                                   >> (25 + kPercBufferReductionMagnitude))
-				                             * playDirection;
-				int32_t beamFrontEdge = beamPosAtTop
-				                        + (int32_t)(((uint64_t)beamWidthNow * (timeStretchRatio + kMaxSampleValue))
-				                                    >> (25 + kPercBufferReductionMagnitude))
-				                              * playDirection;
+					int32_t beamBackEdge = beamPosAtTop
+					                       + (int32_t)(((int64_t)beamWidthNow * (timeStretchRatio - kMaxSampleValue))
+					                                   >> (25 + kPercBufferReductionMagnitude))
+					                             * playDirection;
+					int32_t beamFrontEdge = beamPosAtTop
+					                        + (int32_t)(((uint64_t)beamWidthNow * (timeStretchRatio + kMaxSampleValue))
+					                                    >> (25 + kPercBufferReductionMagnitude))
+					                              * playDirection;
 
-				int32_t pixellatedBeamWidth = (beamFrontEdge - beamBackEdge) * playDirection;
-				if (pixellatedBeamWidth) { // It might be zero near the start
+					int32_t pixellatedBeamWidth = (beamFrontEdge - beamBackEdge) * playDirection;
+					if (pixellatedBeamWidth) { // It might be zero near the start
 
-					if ((beamFrontEdge - latestPixellatedPos) * playDirection > 0) {
-						// D_PRINTLN("hit front edge");
-						break;
-					}
-					if ((beamBackEdge - earliestPixellatedPos) * playDirection < 0) {
-						// D_PRINTLN("hit back edge");
-						break;
-					}
+						if ((beamFrontEdge - latestPixellatedPos) * playDirection > 0) {
+							// D_PRINTLN("hit front edge");
+							break;
+						}
+						if ((beamBackEdge - earliestPixellatedPos) * playDirection < 0) {
+							// D_PRINTLN("hit back edge");
+							break;
+						}
 
-					while ((beamFrontEdge - furthestForwardSearched) * playDirection > 0) {
-						int32_t percHere = percCache[furthestForwardSearched];
-						totalPercussiveness += percHere;
-						furthestForwardSearched += playDirection;
-					}
+						while ((beamFrontEdge - furthestForwardSearched) * playDirection > 0) {
+							int32_t percHere = percCache[furthestForwardSearched];
+							totalPercussiveness += percHere;
+							furthestForwardSearched += playDirection;
+						}
 
-					while ((beamBackEdge - furthestBackSearched) * playDirection > 0) {
-						int32_t percHere = percCache[furthestBackSearched];
-						totalPercussiveness -= percHere;
-						furthestBackSearched += playDirection;
-					}
+						while ((beamBackEdge - furthestBackSearched) * playDirection > 0) {
+							int32_t percHere = percCache[furthestBackSearched];
+							totalPercussiveness -= percHere;
+							furthestBackSearched += playDirection;
+						}
 
-					while ((beamBackEdge - furthestBackSearched) * playDirection < 0) {
-						furthestBackSearched -= playDirection; // Yes, do the decrement before reading in this one case
-						int32_t percHere = percCache[furthestBackSearched];
-						totalPercussiveness += percHere;
-					}
+						while ((beamBackEdge - furthestBackSearched) * playDirection < 0) {
+							furthestBackSearched -= playDirection; // Yes, do the decrement before reading in this one case
+							int32_t percHere = percCache[furthestBackSearched];
+							totalPercussiveness += percHere;
+						}
 
-					// If our current average percussiveness is >= the previous best average (calculated without
-					// divisions)
-					if (totalPercussiveness * bestPixellatedBeamWidth >= bestTotal * pixellatedBeamWidth) {
-						bestTotal = totalPercussiveness;
-						bestBeamWidth = beamWidthNow;
-						bestPixellatedBeamWidth = pixellatedBeamWidth;
+						// If our current average percussiveness is >= the previous best average (calculated without
+						// divisions)
+						if (totalPercussiveness * bestPixellatedBeamWidth >= bestTotal * pixellatedBeamWidth) {
+							bestTotal = totalPercussiveness;
+							bestBeamWidth = beamWidthNow;
+							bestPixellatedBeamWidth = pixellatedBeamWidth;
+						}
 					}
 				}
 			}
@@ -672,7 +1139,13 @@ bool TimeStretcher::hopEnd(SamplePlaybackGuide* guide, VoiceSample* voiceSample,
 
 		// Apply maxHopLength
 		samplesTilHopEnd = std::min(samplesTilHopEnd, maxHopLength);
+		if (samplesTilHopEnd < 1) {
+			samplesTilHopEnd = 1;
+		}
 		crossfadeLengthSamples = std::min<int32_t>(samplesTilHopEnd, crossfadeLengthSamples);
+		if (crossfadeLengthSamples < 1) {
+			crossfadeLengthSamples = 1;
+		}
 
 		crossfadeIncrement = (uint32_t)kMaxSampleValue / (uint32_t)crossfadeLengthSamples;
 		crossfadeProgress = 0;
@@ -697,11 +1170,30 @@ skipPercStuff:
 	// examining is not the beginning play-point of the new play-head, but the point half-way through the crossfade
 	// later. Remember that!
 	if (playHeadStillActive[PLAY_HEAD_OLDER]) { // Added condition, Aug 2019. Surely this makes sense...
+		int32_t crossfadeLengthSamplesSource = ((uint64_t)crossfadeLengthSamples * phaseIncrement) >> 24;
+
+		if (hqMode) {
+			int32_t hqBestOffset = 0;
+			if (alignPhaseHq(sample, oldHeadBytePos, newHeadBytePos, crossfadeLengthSamplesSource, samplesTilHopEnd,
+			                 phaseIncrement, playDirection, numChannels, olderPartReader.oscPos, hqBestOffset,
+			                 additionalOscPos, crossfadeCorrelationQ15)) {
+				newHeadBytePos += hqBestOffset;
+				if ((newHeadBytePos - waveformStartByte) * playDirection < 0) {
+					newHeadBytePos = waveformStartByte;
+				}
+				int32_t beforeClamp = newHeadBytePos;
+				clampToStartIfNotLoaded();
+				if (newHeadBytePos != beforeClamp) {
+					additionalOscPos = 0;
+					crossfadeCorrelationQ15 = 16384;
+				}
+			}
+			goto skipSearch;
+		}
+
 		int32_t lengthToAverageEach = ((uint64_t)phaseIncrement * TimeStretch::Crossfade::kMovingAverageLength) >> 24;
 		lengthToAverageEach = std::clamp(lengthToAverageEach, 1_i32,
 		                                 TimeStretch::Crossfade::kMovingAverageLength * 2); // Keep things sensible
-
-		int32_t crossfadeLengthSamplesSource = ((uint64_t)crossfadeLengthSamples * phaseIncrement) >> 24;
 
 		bool success;
 
@@ -1289,7 +1781,7 @@ void TimeStretcher::updateClustersForPercLookahead(Sample* sample, uint32_t sour
 // up to the one samplePos is in, so they're enqueued now and have time to load before the hop.
 void TimeStretcher::updateClustersForHopBack(Sample* sample, int64_t samplePos, int32_t timeStretchRatio,
                                              int32_t phaseIncrement, int32_t playDirection, int32_t priorityRating) {
-	HopParams params = getHopParams(timeStretchRatio);
+	HopParams params = getHopParams(timeStretchRatio, hqMode);
 
 	// The widest beam hopEnd() can pick. Its random element can make minBeamWidth nearly twice as big
 	int32_t widestBeam = std::max(params.maxBeamWidth, params.minBeamWidth << 1);
@@ -1297,7 +1789,7 @@ void TimeStretcher::updateClustersForHopBack(Sample* sample, int64_t samplePos, 
 
 	// When time is slowed down, the beam's back edge is behind samplePos by half the beam times how much slower. Then
 	// the phase search can move it back by up to half its search limit, and one more sample for sub-sample alignment
-	int64_t samplesBack = ((sample->sampleRate / 45) >> 1) + 1;
+	int64_t samplesBack = ((sample->sampleRate / (hqMode ? 43 : 45)) >> 1) + 1;
 	if (timeStretchRatio < kMaxSampleValue) {
 		samplesBack += ((int64_t)widestBeam * (kMaxSampleValue - timeStretchRatio)) >> 25;
 	}
@@ -1421,6 +1913,7 @@ void TimeStretcher::setupCrossfadeFromCache(SampleCache* cache, int32_t cacheByt
 	olderBufferReadPos = 0;
 	crossfadeIncrement = kMaxSampleValue / (uint16_t)numSamplesThisCacheRead + 1;
 	crossfadeProgress = 0;
+	crossfadeCorrelationQ15 = 32767;
 
 	D_PRINTLN("doing crossfade from cache, length:  %d", numSamplesThisCacheRead);
 

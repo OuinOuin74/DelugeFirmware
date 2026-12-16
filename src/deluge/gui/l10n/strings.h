@@ -864,7 +864,7 @@ enum class String : size_t {
 	// strings for time-stretch engine selection
 	STRING_FOR_DEFAULT_TIME_STRETCH,
 	STRING_FOR_TIME_STRETCH_CLASSIC,
-	STRING_FOR_TIME_STRETCH_SPECTRAL,
+	STRING_FOR_TIME_STRETCH_HQ,
 
 	STRING_LAST
 };
