@@ -70,6 +70,7 @@ public:
 	int32_t getModKnobMode();
 	void modEncoderAction(int32_t whichModEncoder, int32_t offset);
 	void modEncoderButtonAction(uint8_t whichModEncoder, bool on);
+	bool resetParamToDefault(ModelStackWithAutoParam* modelStackWithParam, int32_t whichModEncoder = -1);
 	void modButtonAction(uint8_t whichButton, bool on);
 	void setKnobIndicatorLevels();
 	void setKnobIndicatorLevel(uint8_t whichModEncoder);

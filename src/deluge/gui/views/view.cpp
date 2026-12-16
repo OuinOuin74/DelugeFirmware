@@ -1190,6 +1190,206 @@ void View::instrumentBeenEdited() {
 	}
 }
 
+namespace {
+
+int32_t getDefaultParamValue(ModelStackWithAutoParam* modelStackWithParam) {
+	params::Kind kind = modelStackWithParam->paramCollection->getParamKind();
+	int32_t paramId = modelStackWithParam->paramId;
+
+	switch (kind) {
+	case params::Kind::PATCHED:
+		switch (paramId) {
+		case params::LOCAL_OSC_A_VOLUME:
+		case params::LOCAL_LPF_FREQ:
+		case params::LOCAL_ENV_0_SUSTAIN:
+			return ONE_Q31;
+
+		case params::LOCAL_OSC_B_VOLUME:
+		case params::LOCAL_NOISE_VOLUME:
+		case params::LOCAL_MODULATOR_0_VOLUME:
+		case params::LOCAL_MODULATOR_1_VOLUME:
+		case params::LOCAL_FOLD:
+		case params::LOCAL_MODULATOR_0_FEEDBACK:
+		case params::LOCAL_MODULATOR_1_FEEDBACK:
+		case params::LOCAL_CARRIER_0_FEEDBACK:
+		case params::LOCAL_CARRIER_1_FEEDBACK:
+		case params::LOCAL_LPF_RESONANCE:
+		case params::LOCAL_HPF_RESONANCE:
+		case params::LOCAL_LPF_MORPH:
+		case params::LOCAL_HPF_MORPH:
+		case params::LOCAL_HPF_FREQ:
+		case params::LOCAL_ENV_0_ATTACK:
+		case params::LOCAL_ENV_0_RELEASE:
+		case params::GLOBAL_REVERB_AMOUNT:
+		case params::GLOBAL_DELAY_FEEDBACK:
+			return NEGATIVE_ONE_Q31;
+
+		case params::LOCAL_ENV_0_DECAY:
+			return getParamFromUserValue(params::LOCAL_ENV_0_DECAY, 20);
+		case params::LOCAL_ENV_1_ATTACK:
+			return getParamFromUserValue(params::LOCAL_ENV_1_ATTACK, 20);
+		case params::LOCAL_ENV_1_DECAY:
+			return getParamFromUserValue(params::LOCAL_ENV_1_DECAY, 20);
+		case params::LOCAL_ENV_1_SUSTAIN:
+			return getParamFromUserValue(params::LOCAL_ENV_1_SUSTAIN, 25);
+		case params::LOCAL_ENV_1_RELEASE:
+			return getParamFromUserValue(params::LOCAL_ENV_1_RELEASE, 20);
+		case params::GLOBAL_VOLUME_POST_FX:
+			return getParamFromUserValue(params::GLOBAL_VOLUME_POST_FX, 40);
+		case params::GLOBAL_LFO_FREQ:
+			return getParamFromUserValue(params::GLOBAL_LFO_FREQ, 30);
+
+		default:
+			return 0;
+		}
+
+	case params::Kind::UNPATCHED_SOUND:
+		switch (paramId) {
+		case params::UNPATCHED_SAMPLE_RATE_REDUCTION:
+		case params::UNPATCHED_BITCRUSHING:
+		case params::UNPATCHED_ARP_RATCHET_PROBABILITY:
+		case params::UNPATCHED_ARP_RATCHET_AMOUNT:
+		case params::UNPATCHED_ARP_SEQUENCE_LENGTH:
+		case params::UNPATCHED_ARP_RHYTHM:
+		case params::UNPATCHED_PORTAMENTO:
+			return NEGATIVE_ONE_Q31;
+
+		case params::UNPATCHED_SIDECHAIN_SHAPE:
+			return -601295438;
+
+		default:
+			return 0;
+		}
+
+	case params::Kind::UNPATCHED_GLOBAL:
+		switch (paramId) {
+		case params::UNPATCHED_LPF_FREQ:
+			return ONE_Q31;
+
+		case params::UNPATCHED_SAMPLE_RATE_REDUCTION:
+		case params::UNPATCHED_BITCRUSHING:
+		case params::UNPATCHED_MOD_FX_FEEDBACK:
+		case params::UNPATCHED_DELAY_AMOUNT:
+		case params::UNPATCHED_REVERB_SEND_AMOUNT:
+		case params::UNPATCHED_SIDECHAIN_VOLUME:
+		case params::UNPATCHED_LPF_RES:
+		case params::UNPATCHED_LPF_MORPH:
+		case params::UNPATCHED_HPF_FREQ:
+		case params::UNPATCHED_HPF_RES:
+		case params::UNPATCHED_HPF_MORPH:
+			return NEGATIVE_ONE_Q31;
+
+		case params::UNPATCHED_SIDECHAIN_SHAPE:
+			return -601295438;
+
+		case params::UNPATCHED_MOD_FX_RATE:
+			return -536870912;
+
+		case params::UNPATCHED_VOLUME:
+			if (modelStackWithParam->timelineCounterIsSet()
+			    && modelStackWithParam->getTimelineCounter() != currentSong
+			    && static_cast<Clip*>(modelStackWithParam->getTimelineCounter())->type == ClipType::AUDIO) {
+				return -536870912;
+			}
+			return 889516852;
+
+		default:
+			return 0;
+		}
+
+	case params::Kind::MIDI:
+		if (paramId == CC_NUMBER_PITCH_BEND || paramId == 8 || paramId == 10) {
+			return 0;
+		}
+		return NEGATIVE_ONE_Q31;
+
+	case params::Kind::PATCH_CABLE:
+	case params::Kind::EXPRESSION:
+	default:
+		return 0;
+	}
+}
+
+} // namespace
+
+bool View::resetParamToDefault(ModelStackWithAutoParam* modelStackWithParam, int32_t whichModEncoder) {
+	if (!modelStackWithParam || !modelStackWithParam->autoParam || !modelStackWithParam->paramCollection) {
+		return false;
+	}
+
+	params::Kind kind = modelStackWithParam->paramCollection->getParamKind();
+	int32_t paramId = modelStackWithParam->paramId;
+	int32_t defaultValue = getDefaultParamValue(modelStackWithParam);
+
+	bool noteTailsAllowedBefore = false;
+	bool checkNoteTails = modelStackWithParam->timelineCounterIsSet() && modelStackWithParam->modControllable;
+	if (checkNoteTails) {
+		char tempMemory[MODEL_STACK_MAX_SIZE];
+		copyModelStack(tempMemory, modelStackWithParam, sizeof(ModelStackWithThreeMainThings));
+		noteTailsAllowedBefore =
+		    modelStackWithParam->modControllable->allowNoteTails(((ModelStackWithThreeMainThings*)tempMemory)->addSoundFlags());
+	}
+
+	char newModelStackMemory[MODEL_STACK_MAX_SIZE];
+	ModelStackWithAutoParam* targetModelStack = modelStackWithParam;
+	if (targetModelStack->timelineCounterIsSet()
+	    && !targetModelStack->paramCollection->doesParamIdAllowAutomation(targetModelStack)) {
+		copyModelStack(newModelStackMemory, targetModelStack, sizeof(ModelStackWithAutoParam));
+		targetModelStack = (ModelStackWithAutoParam*)newModelStackMemory;
+		targetModelStack->setTimelineCounter(NULL);
+	}
+
+	int32_t newKnobPos = targetModelStack->paramCollection->paramValueToKnobPos(defaultValue, targetModelStack);
+
+	if (targetModelStack->autoParam->getCurrentValue() != defaultValue) {
+		targetModelStack->autoParam->setCurrentValueInResponseToUserInput(defaultValue, targetModelStack);
+		sendMidiFollowFeedback(targetModelStack, newKnobPos);
+		instrumentBeenEdited();
+
+		if (checkNoteTails) {
+			char tempMemory[MODEL_STACK_MAX_SIZE];
+			copyModelStack(tempMemory, modelStackWithParam, sizeof(ModelStackWithThreeMainThings));
+			bool noteTailsAllowedAfter = modelStackWithParam->modControllable->allowNoteTails(
+			    ((ModelStackWithThreeMainThings*)tempMemory)->addSoundFlags());
+			if (noteTailsAllowedBefore != noteTailsAllowedAfter && getRootUI() && getRootUI()->isTimelineView()) {
+				uiNeedsRendering(getRootUI(), 0xFFFFFFFF, 0);
+			}
+		}
+	}
+
+	if (whichModEncoder >= 0) {
+		indicator_leds::stopBlinkingKnobIndicator(whichModEncoder);
+	}
+	setKnobIndicatorLevels();
+
+	if (getCurrentUI() == &soundEditor) {
+		soundEditor.getCurrentMenuItem()->readValueAgain();
+		if (getRootUI() == &automationView) {
+			automationView.possiblyRefreshAutomationEditorGrid(getCurrentClip(), kind, paramId);
+		}
+	}
+
+	if (getRootUI() == &performanceSessionView && performanceSessionView.onFXDisplay) {
+		performanceSessionView.renderViewDisplay();
+	}
+
+	if (getCurrentUI() != &loadSongUI) {
+		PatchSource source1 = PatchSource::NONE;
+		PatchSource source2 = PatchSource::NONE;
+		if (kind == params::Kind::PATCH_CABLE) {
+			ParamDescriptor paramDescriptor;
+			paramDescriptor.data = paramId;
+			source1 = paramDescriptor.getBottomLevelSource();
+			if (!paramDescriptor.hasJustOneSource()) {
+				source2 = paramDescriptor.getTopLevelSource();
+			}
+		}
+		displayModEncoderValuePopup(kind, paramId, newKnobPos, source1, source2);
+	}
+
+	return true;
+}
+
 void View::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
 
 	// If the learn button is pressed, user is trying to copy or paste, and the fact that we've ended up here means they
@@ -1207,14 +1407,36 @@ void View::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
 
 		if (Buttons::isShiftButtonPressed() && on) {
 
+			char modelStackMemory[MODEL_STACK_MAX_SIZE];
+			copyModelStack(modelStackMemory, &activeModControllableModelStack, sizeof(ModelStackWithThreeMainThings));
+			ModelStackWithThreeMainThings* localModelStack = (ModelStackWithThreeMainThings*)modelStackMemory;
+
 			ModelStackWithAutoParam* modelStackWithParam =
-			    activeModControllableModelStack.modControllable->getParamFromModEncoder(
-			        whichModEncoder, &activeModControllableModelStack);
+			    activeModControllableModelStack.modControllable->getParamFromModEncoder(whichModEncoder, localModelStack,
+			                                                                            false);
 
 			if (modelStackWithParam && modelStackWithParam->autoParam) {
-				Action* action = actionLogger.getNewAction(ActionType::AUTOMATION_DELETE, ActionAddition::NOT_ALLOWED);
-				modelStackWithParam->autoParam->deleteAutomation(action, modelStackWithParam);
-				display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_AUTOMATION_DELETED));
+				if (modelStackWithParam->autoParam->isAutomated()) {
+					Action* action =
+					    actionLogger.getNewAction(ActionType::AUTOMATION_DELETE, ActionAddition::NOT_ALLOWED);
+					modelStackWithParam->autoParam->deleteAutomation(action, modelStackWithParam);
+					display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_AUTOMATION_DELETED));
+					setKnobIndicatorLevels();
+					if (getCurrentUI() == &soundEditor) {
+						soundEditor.getCurrentMenuItem()->readValueAgain();
+					}
+					if (getRootUI() == &performanceSessionView && performanceSessionView.onFXDisplay) {
+						performanceSessionView.renderViewDisplay();
+					}
+				}
+				else {
+					resetParamToDefault(modelStackWithParam, whichModEncoder);
+				}
+			}
+			else if (activeModControllableModelStack.modControllable->resetNonExistentParam(whichModEncoder)) {
+				if (getRootUI() == &performanceSessionView && performanceSessionView.onFXDisplay) {
+					performanceSessionView.renderViewDisplay();
+				}
 			}
 
 			return;

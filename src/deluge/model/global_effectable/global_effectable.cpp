@@ -622,6 +622,81 @@ ActionResult GlobalEffectable::modEncoderActionForNonExistentParam(int32_t offse
 	return ActionResult::NOT_DEALT_WITH;
 }
 
+bool GlobalEffectable::resetNonExistentParam(int32_t whichModEncoder) {
+	if (*getModKnobMode() == 4 && editingComp) {
+		DEF_STACK_STRING_BUF(popupMsg, 40);
+		int32_t displayLevel = 0;
+		int32_t ledLevel = 0;
+		const char* unit = "";
+
+		if (whichModEncoder == 1) {
+			if (display->haveOLED()) {
+				popupMsg.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_THRESHOLD));
+			}
+			compressor.setThreshold(0);
+			compressor.reset();
+			ledLevel = 0;
+			displayLevel = 0;
+			indicator_leds::setKnobIndicatorLevel(1, ledLevel);
+		}
+		else if (whichModEncoder == 0) {
+			switch (currentCompParam) {
+			case CompParam::RATIO:
+				if (display->haveOLED()) {
+					popupMsg.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_RATIO));
+				}
+				ledLevel = 64;
+				displayLevel = compressor.setRatio(64 << 24);
+				unit = " : 1";
+				break;
+
+			case CompParam::ATTACK:
+				if (display->haveOLED()) {
+					popupMsg.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_ATTACK));
+				}
+				ledLevel = 5;
+				displayLevel = compressor.setAttack(5 << 24);
+				unit = " MS";
+				break;
+
+			case CompParam::RELEASE:
+				if (display->haveOLED()) {
+					popupMsg.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_RELEASE));
+				}
+				ledLevel = 5;
+				displayLevel = compressor.setRelease(5 << 24);
+				unit = " MS";
+				break;
+
+			case CompParam::SIDECHAIN:
+				if (display->haveOLED()) {
+					popupMsg.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_HPF));
+				}
+				ledLevel = 0;
+				displayLevel = compressor.setSidechain(0);
+				unit = " HZ";
+				break;
+			}
+			indicator_leds::setKnobIndicatorLevel(0, ledLevel);
+		}
+		else {
+			return false;
+		}
+
+		if (display->haveOLED()) {
+			popupMsg.append(": ");
+			popupMsg.appendInt(displayLevel);
+			popupMsg.append(unit);
+		}
+		else {
+			popupMsg.appendInt(displayLevel);
+		}
+		display->displayPopup(popupMsg.c_str());
+		return true;
+	}
+	return false;
+}
+
 // Always check this doesn't return NULL!
 int32_t GlobalEffectable::getParameterFromKnob(int32_t whichModEncoder) {
 

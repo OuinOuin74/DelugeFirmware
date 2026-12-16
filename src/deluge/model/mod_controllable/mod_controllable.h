@@ -60,6 +60,7 @@ public:
 	                                                         ModelStackWithAutoParam* modelStack) {
 		return ActionResult::NOT_DEALT_WITH;
 	}
+	virtual bool resetNonExistentParam(int32_t whichModEncoder) { return false; }
 	virtual bool allowNoteTails(ModelStackWithSoundFlags* modelStack, bool disregardSampleLoop = false) { return true; }
 	virtual void polyphonicExpressionEventOnChannelOrNote(int32_t newValue, int32_t whichExpressionDimension,
 	                                                      int32_t channelOrNoteNumber,

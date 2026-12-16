@@ -4332,13 +4332,18 @@ void AutomationView::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
 		}
 	}
 
-	// delete automation of current parameter selected
+	// delete automation of current parameter selected, or reset to default if not automated
 	else if (Buttons::isShiftButtonPressed() && inAutomationEditor()) {
-		if (modelStackWithParam && modelStackWithParam->autoParam) {
-			Action* action = actionLogger.getNewAction(ActionType::AUTOMATION_DELETE);
-			modelStackWithParam->autoParam->deleteAutomation(action, modelStackWithParam);
+		if (on && modelStackWithParam && modelStackWithParam->autoParam) {
+			if (modelStackWithParam->autoParam->isAutomated()) {
+				Action* action = actionLogger.getNewAction(ActionType::AUTOMATION_DELETE);
+				modelStackWithParam->autoParam->deleteAutomation(action, modelStackWithParam);
 
-			display->displayPopup(l10n::get(l10n::String::STRING_FOR_AUTOMATION_DELETED));
+				display->displayPopup(l10n::get(l10n::String::STRING_FOR_AUTOMATION_DELETED));
+			}
+			else {
+				view.resetParamToDefault(modelStackWithParam, whichModEncoder);
+			}
 
 			displayAutomation(padSelectionOn, !display->have7SEG());
 		}
