@@ -119,6 +119,7 @@ public:
 
 	int16_t y; // This has to be at the top
 	bool muted;
+	uint8_t probabilityValue; // value for whole row, packed next to muted to optimize padding
 
 	int32_t loopLengthIfIndependent; // 0 means obeying parent
 	int32_t lastProcessedPosIfIndependent;
@@ -135,8 +136,6 @@ public:
 	Drum* drum;
 	DrumName* firstOldDrumName;
 	NoteVector notes;
-	// value for whole row
-	uint8_t probabilityValue;
 	// These are deprecated, and only used during loading for compatibility with old song files
 	LearnedMIDI muteMIDICommand;
 	LearnedMIDI midiInput;

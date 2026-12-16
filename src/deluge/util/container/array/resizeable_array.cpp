@@ -233,6 +233,23 @@ void ResizeableArray::attemptMemoryShorten() {
 	}
 }
 
+void ResizeableArray::shrinkAllocationToFit() {
+	if (staticMemoryAllocationSize || memoryAllocationStart == nullptr || numElements <= 0) {
+		return;
+	}
+	LOCK_ENTRY
+	if (memory == memoryAllocationStart && memoryStart == 0 && numElements <= memorySize) {
+		uint32_t newAllocatedSize =
+		    GeneralMemoryAllocator::get().shortenRight(memoryAllocationStart, numElements * elementSize);
+		// shortenRight() returns the whole allocation's size when it can't shorten it, so never grow memorySize here
+		int32_t newCapacity = static_cast<int32_t>(newAllocatedSize / elementSize);
+		if (newCapacity < memorySize) {
+			memorySize = newCapacity;
+		}
+	}
+	LOCK_EXIT
+}
+
 void ResizeableArray::deleteAtIndex(int32_t i, int32_t numToDelete, bool mayShortenMemoryAfter) {
 
 	LOCK_ENTRY

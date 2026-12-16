@@ -164,6 +164,8 @@ public:
 	MidiKnobArray midiKnobArray;
 	int32_t postReverbVolumeLastTime;
 	void clearModFXMemory();
+	/// how long the mod FX and compressor keep going once their input is silent
+	[[nodiscard]] int32_t getSamplesUntilFXTailsEnd(ModFXType modFXType) const;
 
 protected:
 	void processFX(StereoSample* buffer, int32_t numSamples, ModFXType modFXType, int32_t modFXRate, int32_t modFXDepth,

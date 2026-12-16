@@ -27,6 +27,7 @@
 #include "modulation/params/param_set.h"
 #include "modulation/patch/patch_cable_set.h"
 #include "playback/playback_handler.h"
+#include <cstddef>
 #include <new>
 
 ParamManager::ParamManager() {
@@ -57,6 +58,13 @@ ParamManagerForTimeline* ParamManagerForTimeline::toForTimeline() {
 }
 #endif
 
+namespace {
+// Offsets of collections sharing an allocation.
+constexpr uint32_t alignCollection(uint32_t size) {
+	return (size + alignof(std::max_align_t) - 1) & ~(alignof(std::max_align_t) - 1);
+}
+} // namespace
+
 Error ParamManager::setupMIDI() {
 	void* memory = GeneralMemoryAllocator::get().allocMaxSpeed(sizeof(MIDIParamCollection));
 	if (!memory) {
@@ -86,23 +94,18 @@ Error ParamManager::setupUnpatched() {
 }
 
 Error ParamManager::setupWithPatching() {
-	void* memoryUnpatched = GeneralMemoryAllocator::get().allocMaxSpeed(sizeof(UnpatchedParamSet));
-	if (!memoryUnpatched) {
+	// The main collections are always allocated, moved and freed together, so they share one
+	// allocation: one block in the allocator's size classes rather than three.
+	constexpr uint32_t patchedOffset = alignCollection(sizeof(UnpatchedParamSet));
+	constexpr uint32_t patchCablesOffset = patchedOffset + alignCollection(sizeof(PatchedParamSet));
+	auto* memory =
+	    static_cast<char*>(GeneralMemoryAllocator::get().allocMaxSpeed(patchCablesOffset + sizeof(PatchCableSet)));
+	if (memory == nullptr) {
 		return Error::INSUFFICIENT_RAM;
 	}
-
-	void* memoryPatched = GeneralMemoryAllocator::get().allocMaxSpeed(sizeof(PatchedParamSet));
-	if (!memoryPatched) {
-ramError2:
-		delugeDealloc(memoryUnpatched);
-		return Error::INSUFFICIENT_RAM;
-	}
-
-	void* memoryPatchCables = GeneralMemoryAllocator::get().allocMaxSpeed(sizeof(PatchCableSet));
-	if (!memoryPatchCables) {
-		delugeDealloc(memoryPatched);
-		goto ramError2;
-	}
+	void* memoryUnpatched = memory;
+	void* memoryPatched = memory + patchedOffset;
+	void* memoryPatchCables = memory + patchCablesOffset;
 
 	destructAndForgetMainParamCollections(); // Don't leak a previous setup. Leaves any expression params in slot 0
 	summaries[3] = summaries[0];             // Shuffle the expression params over, rather than overwriting them
@@ -125,6 +128,13 @@ void ParamManager::stealParamCollectionsFrom(ParamManager* other, bool stealExpr
 	int32_t mpeParamsOffsetOther = other->getExpressionParamSetOffset();
 	int32_t mpeParamsOffsetHere = getExpressionParamSetOffset();
 	int32_t stopAtOther = mpeParamsOffsetOther;
+
+	// Main collections already owned by the destination are about to be overwritten.
+	// Release them while retaining its expression collection.
+	releaseMainParamCollections();
+	for (int32_t j = 0; j < mpeParamsOffsetHere; j++) {
+		summaries[j] = {0};
+	}
 
 	// If we're planning to steal expression params, and yes "other" does in fact have them...
 	if (stealExpressionParams && other->summaries[stopAtOther].paramCollection) {
@@ -192,16 +202,35 @@ Error ParamManager::cloneParamCollectionsFrom(ParamManager* other, bool copyAuto
 		otherStopAt++;
 	}
 
+	// The main collections share one allocation, as when set up; expression params have their own.
+	ParamCollectionSummary const* otherMainEnd = &other->summaries[other->expressionParamSetOffset];
+	uint32_t mainSize = 0;
+	for (auto const* summary = otherSummary; summary != otherMainEnd; summary++) {
+		mainSize += alignCollection(summary->paramCollection->objectSize);
+	}
+	char* mainMemory = nullptr;
 	while (otherSummary != otherStopAt) {
 		// To cut corners, we store this currently blank/undefined memory in our array of type ParamCollectionSummary
-		newSummary->paramCollection =
-		    (ParamCollection*)GeneralMemoryAllocator::get().allocMaxSpeed(otherSummary->paramCollection->objectSize);
+		if (otherSummary == otherMainEnd) {
+			newSummary->paramCollection = static_cast<ParamCollection*>(
+			    GeneralMemoryAllocator::get().allocMaxSpeed(otherSummary->paramCollection->objectSize));
+		}
+		else {
+			if (mainMemory == nullptr) {
+				mainMemory = static_cast<char*>(GeneralMemoryAllocator::get().allocMaxSpeed(mainSize));
+				mainSize = 0;
+			}
+			newSummary->paramCollection = nullptr;
+			if (mainMemory != nullptr) {
+				newSummary->paramCollection = reinterpret_cast<ParamCollection*>(mainMemory + mainSize);
+			}
+			mainSize += alignCollection(otherSummary->paramCollection->objectSize);
+		}
 
-		// If that failed, deallocate all the previous memories
+		// If that failed, deallocate the previous memory
 		if (!newSummary->paramCollection) {
-			while (newSummary != newSummaries) {
-				newSummary--;
-				delugeDealloc(newSummary->paramCollection);
+			if (mainMemory != nullptr) {
+				delugeDealloc(mainMemory);
 			}
 
 			if (this == other) {
@@ -294,24 +323,31 @@ void ParamManager::forgetParamCollections() {
 
 // This one deletes MPE params too
 void ParamManager::destructAndForgetParamCollections() {
-	ParamCollectionSummary* summary = summaries;
-	while (summary->paramCollection) {
-		summary->paramCollection->~ParamCollection();
-		delugeDealloc(summary->paramCollection);
-		summary++;
+	releaseMainParamCollections();
+	ParamCollection* expression = summaries[expressionParamSetOffset].paramCollection;
+	if (expression != nullptr) {
+		expression->~ParamCollection();
+		delugeDealloc(expression);
 	}
 
 	summaries[0] = {0};
 	expressionParamSetOffset = 0;
 }
 
-void ParamManager::destructAndForgetMainParamCollections() {
+// The main collections share the allocation that starts with the first of them.
+void ParamManager::releaseMainParamCollections() {
 	for (int32_t i = 0; i < expressionParamSetOffset; i++) {
 		if (summaries[i].paramCollection) {
 			summaries[i].paramCollection->~ParamCollection();
-			delugeDealloc(summaries[i].paramCollection);
 		}
 	}
+	if (expressionParamSetOffset > 0 && summaries[0].paramCollection != nullptr) {
+		delugeDealloc(summaries[0].paramCollection);
+	}
+}
+
+void ParamManager::destructAndForgetMainParamCollections() {
+	releaseMainParamCollections();
 	forgetParamCollections(); // Shuffles any expression params down to the start
 }
 

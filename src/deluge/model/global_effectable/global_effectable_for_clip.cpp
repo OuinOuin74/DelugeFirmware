@@ -26,8 +26,10 @@
 // #include <algorithm>
 #include "hid/buttons.h"
 #include "memory/general_memory_allocator.h"
+#include "model/clip/audio_clip.h"
 #include "model/clip/clip.h"
 #include "model/instrument/kit.h"
+#include "model/sample/sample_recorder.h"
 #include "model/song/song.h"
 #include "modulation/params/param_set.h"
 #include "playback/playback_handler.h"
@@ -78,8 +80,37 @@ GlobalEffectableForClip::GlobalEffectableForClip() {
 	int32_t pitchAdjust =
 	    getFinalParameterValueExp(kMaxSampleValue, unpatchedParams->getValue(params::UNPATCHED_PITCH_ADJUST) >> 3);
 
-	Delay::State delayWorkingState =
-	    createDelayWorkingState(*paramManagerForClip, shouldLimitDelayFeedback, renderedLastTime);
+	static StereoSample globalEffectableBuffer[SSI_TX_BUFFER_NUM_SAMPLES] __attribute__((aligned(CACHE_LINE_SIZE)));
+
+	SampleRecorder* recorder = nullptr;
+	if (outputType == OutputType::AUDIO && modelStack->timelineCounterIsSet()) {
+		recorder = static_cast<AudioClip*>(modelStack->getTimelineCounter())->recorder;
+	}
+
+	bool alreadyRenderedIntoBuffer = false;
+	bool renderedNow = false;
+	bool resumed = false;
+
+	if (skippingRendering) {
+		memset(globalEffectableBuffer, 0, sizeof(StereoSample) * numSamples);
+		renderedNow = renderGlobalEffectableForClip(
+		    modelStack, globalEffectableBuffer, NULL, numSamples, reverbBuffer, reverbAmountAdjustForDrums,
+		    sideChainHitPending, shouldLimitDelayFeedback, isClipActive, pitchAdjust, 134217728, 134217728);
+		bool recording = recorder != nullptr && recorder->status < RECORDER_STATUS_FINISHED_CAPTURING_BUT_STILL_WRITING;
+		if (!renderedNow && !recording) {
+			renderedLastTime = false;
+			compressor.reset();
+			compressor.gainReduction = 0;
+			tickParamAutomation(modelStack, paramManagerForClip, numSamples, isClipActive);
+			return;
+		}
+		stopSkippingRendering(paramManagerForClip);
+		alreadyRenderedIntoBuffer = true;
+		resumed = true;
+	}
+
+	Delay::State delayWorkingState = createDelayWorkingState(
+	    *paramManagerForClip, shouldLimitDelayFeedback, alreadyRenderedIntoBuffer ? renderedNow : renderedLastTime);
 	if (outputType == OutputType::AUDIO) {
 		delayWorkingState.analog_saturation = 5;
 	}
@@ -110,12 +141,14 @@ GlobalEffectableForClip::GlobalEffectableForClip() {
 		                      >> 16); // This is tied to getParamNeutralValue(params::GLOBAL_VOLUME_POST_REVERB_SEND)
 		                              // returning 134217728
 	}
+	if (resumed) {
+		postReverbVolumeLastTime = postReverbVolume; // Its last value is from before skipping: don't ramp from it
+	}
 	q31_t compThreshold = unpatchedParams->getValue(params::UNPATCHED_COMPRESSOR_THRESHOLD);
 	compressor.setThreshold(compThreshold);
-	static StereoSample globalEffectableBuffer[SSI_TX_BUFFER_NUM_SAMPLES] __attribute__((aligned(CACHE_LINE_SIZE)));
 
 	bool canRenderDirectlyIntoSongBuffer =
-	    !isKit() && !filterSet.isOn() && compThreshold == 0 && !delayWorkingState.doDelay
+	    !alreadyRenderedIntoBuffer && !isKit() && !filterSet.isOn() && compThreshold == 0 && !delayWorkingState.doDelay
 	    && (!pan || !AudioEngine::renderInStereo) && !clippingAmount && !hasBassAdjusted(paramManagerForClip)
 	    && !hasTrebleAdjusted(paramManagerForClip) && !reverbSendAmount && !isBitcrushingEnabled(paramManagerForClip)
 	    && !isSRREnabled(paramManagerForClip) && getActiveModFXType(paramManagerForClip) == ModFXType::NONE
@@ -154,12 +187,15 @@ GlobalEffectableForClip::GlobalEffectableForClip() {
 
 	else {
 doNormal:
-		memset(globalEffectableBuffer, 0, sizeof(StereoSample) * numSamples);
+		if (!alreadyRenderedIntoBuffer) {
+			memset(globalEffectableBuffer, 0, sizeof(StereoSample) * numSamples);
 
-		// Render actual Drums / AudioClip
-		renderedLastTime = renderGlobalEffectableForClip(
-		    modelStack, globalEffectableBuffer, NULL, numSamples, reverbBuffer, reverbAmountAdjustForDrums,
-		    sideChainHitPending, shouldLimitDelayFeedback, isClipActive, pitchAdjust, 134217728, 134217728);
+			// Render actual Drums / AudioClip
+			renderedNow = renderGlobalEffectableForClip(
+			    modelStack, globalEffectableBuffer, NULL, numSamples, reverbBuffer, reverbAmountAdjustForDrums,
+			    sideChainHitPending, shouldLimitDelayFeedback, isClipActive, pitchAdjust, 134217728, 134217728);
+		}
+		renderedLastTime = renderedNow;
 
 		// Render saturation
 		if (clippingAmount) {
@@ -201,6 +237,13 @@ doNormal:
 
 	postReverbVolumeLastTime = postReverbVolume;
 
+	tickParamAutomation(modelStack, paramManagerForClip, numSamples, isClipActive);
+	reassessRenderSkippingStatus(paramManagerForClip, recorder);
+}
+
+void GlobalEffectableForClip::tickParamAutomation(ModelStackWithTimelineCounter* modelStack,
+                                                  ParamManager* paramManagerForClip, int32_t numSamples,
+                                                  bool isClipActive) {
 	if (playbackHandler.isEitherClockActive() && !playbackHandler.ticksLeftInCountIn && isClipActive) {
 		const bool result =
 		    params::kMaxNumUnpatchedParams > 32
@@ -213,6 +256,57 @@ doNormal:
 			paramManagerForClip->toForTimeline()->tickSamples(numSamples, modelStackWithThreeMainThings);
 		}
 	}
+}
+
+void GlobalEffectableForClip::reassessRenderSkippingStatus(ParamManager* paramManager, SampleRecorder* recorder) {
+	bool recording = recorder != nullptr && recorder->status < RECORDER_STATUS_FINISHED_CAPTURING_BUT_STILL_WRITING;
+	bool skippingStatusNow = !renderedLastTime && (delay.repeatsUntilAbandon == 0u)
+	                         && (stutterer.status == STUTTERER_STATUS_OFF) && !recording;
+
+	if (!skippingStatusNow) {
+		startSkippingRenderingAtTime = 0;
+		return;
+	}
+
+	int32_t waitSamples = getSamplesUntilFXTailsEnd(getActiveModFXType(paramManager));
+	if (waitSamples == 0) {
+		startSkippingRenderingAtTime = 0;
+		startSkippingRendering();
+		return;
+	}
+
+	// If we didn't start the wait-time yet, start it now
+	if (!startSkippingRenderingAtTime) {
+		startSkippingRenderingAtTime = AudioEngine::audioSampleTimer + waitSamples;
+	}
+	// Or if already waiting, see if the wait is over yet
+	else if ((int32_t)(AudioEngine::audioSampleTimer - startSkippingRenderingAtTime) >= 0) {
+		startSkippingRenderingAtTime = 0;
+		startSkippingRendering();
+	}
+}
+
+void GlobalEffectableForClip::startSkippingRendering() {
+	timeStartedSkippingRendering = AudioEngine::audioSampleTimer;
+	skippingRendering = true;
+}
+
+void GlobalEffectableForClip::stopSkippingRendering(ParamManager* paramManager) {
+	uint32_t timeOff = AudioEngine::audioSampleTimer - timeStartedSkippingRendering;
+	if (timeOff != 0u) {
+		UnpatchedParamSet* unpatchedParams = paramManager->getUnpatchedParamSet();
+		int32_t modFXRate = getFinalParameterValueExp(
+		    paramNeutralValues[params::GLOBAL_MOD_FX_RATE],
+		    cableToExpParamShortcut(unpatchedParams->getValue(params::UNPATCHED_MOD_FX_RATE)));
+		modFXLFO.tick(timeOff, modFXRate);
+
+		if (AudioEngine::sizeLastSideChainHit != 0) {
+			sidechain.registerHitRetrospectively(AudioEngine::sizeLastSideChainHit,
+			                                     AudioEngine::audioSampleTimer - AudioEngine::timeLastSideChainHit);
+		}
+	}
+	startSkippingRenderingAtTime = 0;
+	skippingRendering = false;
 }
 
 int32_t GlobalEffectableForClip::getSidechainVolumeAmountAsPatchCableDepth(ParamManager* paramManager) {

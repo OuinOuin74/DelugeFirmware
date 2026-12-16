@@ -28,6 +28,7 @@
 #include "model/sample/sample_reader.h"
 #include "playback/playback_handler.h"
 #include "processing/engines/audio_engine.h"
+#include "storage/audio/sample_folder_index.h"
 #include "storage/cluster/cluster.h"
 #include "storage/storage_manager.h"
 #include "storage/wave_table/wave_table.h"
@@ -105,6 +106,7 @@ void AudioFileManager::setClusterSize(uint32_t newSize) {
 void AudioFileManager::cardReinserted() {
 
 	cardDisabled = false;
+	sampleFolderIndex.clear(); // Its folders were on the old card, in blocks sized for its Clusters
 	for (int32_t i = 0; i < kNumAudioRecordingFolders; i++) {
 		highestUsedAudioRecordingNumberNeedsReChecking[i] = true;
 	}
@@ -694,6 +696,12 @@ tryNextAlternate:
 		// Otherwise, try the regular file path
 		else {
 tryRegular:
+			// Quicker when lots of files are being loaded from one folder - and if it can't help, the normal way below
+			if (auto indexed = sampleFolderIndex.find(filePath->get())) {
+				effectiveFilePointer = *indexed;
+				goto foundRegular;
+			}
+
 			result = f_open(&fileSystemStuff.currentFile, filePath->get(), FA_READ);
 
 			// If that didn't work, try the alternate load directory, if we didn't already and it potentially exists
@@ -721,6 +729,7 @@ notFound:
 			// Ok, found file.
 			effectiveFilePointer.sclust = fileSystemStuff.currentFile.obj.sclust;
 			effectiveFilePointer.objsize = fileSystemStuff.currentFile.obj.objsize;
+foundRegular:;
 		}
 	}
 

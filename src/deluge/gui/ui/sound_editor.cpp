@@ -1503,11 +1503,13 @@ doMIDIOrCV:
 	// ParamManager.
 	ParamManagerForTimeline* const previousParamManager = currentParamManager;
 	currentParamManager = newParamManager;
+	view.setSoundEditorParamManager(currentParamManager);
 
 	MenuPermission result = newItem->checkPermissionToBeginSession(newModControllable, sourceIndex, &newRange);
 
 	if (result == MenuPermission::NO) {
 		currentParamManager = previousParamManager;
+		view.setSoundEditorParamManager(currentParamManager);
 		display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_PARAMETER_NOT_APPLICABLE));
 		return false;
 	}
