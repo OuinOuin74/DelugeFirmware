@@ -50,6 +50,7 @@ bool OverwriteFile::isCurrentOptionAvailable() {
 }
 
 bool OverwriteFile::acceptCurrentOption() {
+	openedDirectlyFromSave = false;
 	if (currentOption == 1 && currentSaveUI == &saveSongUI) {
 		saveSongUI.incrementFilenameForNewVersion();
 		if (getUIUpOneLevel() == &saveSongOrInstrument) {
@@ -63,5 +64,26 @@ bool OverwriteFile::acceptCurrentOption() {
 	bool dealtWith = currentSaveUI->performSave(true);
 
 	return dealtWith;
+}
+
+ActionResult OverwriteFile::buttonAction(deluge::hid::Button b, bool on, bool inCardRoutine) {
+	if (b == deluge::hid::button::BACK && on && !currentUIMode && openedDirectlyFromSave
+	    && currentSaveUI == &saveSongUI) {
+		if (inCardRoutine) {
+			return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+		}
+		openedDirectlyFromSave = false;
+		display->setNextTransitionDirection(-1);
+		saveSongUI.close();
+		return ActionResult::DEALT_WITH;
+	}
+	return ContextMenuForSaving::buttonAction(b, on, inCardRoutine);
+}
+
+ActionResult OverwriteFile::padAction(int32_t x, int32_t y, int32_t velocity) {
+	if (velocity && !currentUIMode && openedDirectlyFromSave && currentSaveUI == &saveSongUI) {
+		openedDirectlyFromSave = false;
+	}
+	return ContextMenuForSaving::padAction(x, y, velocity);
 }
 } // namespace deluge::gui::context_menu

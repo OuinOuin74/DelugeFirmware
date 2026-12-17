@@ -27,6 +27,7 @@
 #include "model/settings/runtime_feature_settings.h"
 #include "model/song/song.h"
 #include "storage/audio/audio_file_manager.h"
+#include "storage/file_item.h"
 #include "storage/flash_storage.h"
 #include "storage/storage_manager.h"
 #include "util/functions.h"
@@ -100,6 +101,21 @@ gotError:
 	// do this after focus regained, otherwise the first scroll starts
 	// from the beginning instead of showing the incremented number
 	enteredTextEditPos = 0; // enteredText.getLength();
+
+	// For an already-saved song, immediately open the Overwrite? prompt (OK / New version)
+	FileItem* currentFileItem = getCurrentFileItem();
+	if (!currentSong->name.isEmpty() && currentFileItem != nullptr && !currentFileItem->isFolder) {
+		context_menu::overwriteFile.currentSaveUI = this;
+		context_menu::overwriteFile.openedDirectlyFromSave = true;
+		if (context_menu::overwriteFile.setupAndCheckAvailability()) {
+			display->setNextTransitionDirection(1);
+			openUI(&context_menu::overwriteFile);
+		}
+		else {
+			context_menu::overwriteFile.openedDirectlyFromSave = false;
+		}
+	}
+
 	return true;
 }
 
@@ -158,6 +174,7 @@ gotError:
 
 	if (!mayOverwrite && fileAlreadyExisted) {
 		context_menu::overwriteFile.currentSaveUI = this;
+		context_menu::overwriteFile.openedDirectlyFromSave = false;
 
 		bool available = context_menu::overwriteFile.setupAndCheckAvailability();
 

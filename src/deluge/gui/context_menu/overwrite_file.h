@@ -30,8 +30,11 @@ public:
 	Sized<char const**> getOptions() override;
 	bool isCurrentOptionAvailable() override;
 	bool acceptCurrentOption() override;
+	ActionResult buttonAction(deluge::hid::Button b, bool on, bool inCardRoutine) override;
+	ActionResult padAction(int32_t x, int32_t y, int32_t velocity) override;
 
 	SaveUI* currentSaveUI = nullptr;
+	bool openedDirectlyFromSave = false;
 };
 
 extern OverwriteFile overwriteFile;
