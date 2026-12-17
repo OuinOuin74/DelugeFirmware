@@ -81,9 +81,7 @@ ActionResult OverwriteFile::buttonAction(deluge::hid::Button b, bool on, bool in
 }
 
 ActionResult OverwriteFile::padAction(int32_t x, int32_t y, int32_t velocity) {
-	if (velocity && !currentUIMode && openedDirectlyFromSave && currentSaveUI == &saveSongUI) {
-		openedDirectlyFromSave = false;
-	}
-	return ContextMenuForSaving::padAction(x, y, velocity);
+	// Keep Overwrite? strictly modal: only selecting an option or pressing BACK may dismiss it.
+	return ActionResult::DEALT_WITH;
 }
 } // namespace deluge::gui::context_menu

@@ -31,6 +31,7 @@ public:
 	bool incrementFilenameForNewVersion();
 
 	bool collectingSamples;
+	bool keysDrawn = false;
 
 protected:
 	// int32_t arrivedInNewFolder(int32_t direction);

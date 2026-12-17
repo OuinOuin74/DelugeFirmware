@@ -52,19 +52,18 @@ SaveSongUI::SaveSongUI() {
 
 bool SaveSongUI::opened() {
 	outputTypeToLoad = OutputType::NONE;
+	keysDrawn = false;
 
 	// Grab screenshot of song, for saving, before qwerty drawn
 	memcpy(PadLEDs::imageStore, PadLEDs::image, sizeof(PadLEDs::image));
 
-	bool success = SaveUI::opened(); // Clears enteredText
-	if (!success) {                  // In this case, an error will have already displayed.
+	Error error = beginSlotSession(false, true); // Clears enteredText; defer QWERTY keys until needed
+	if (error != Error::NONE) {
+		display->displayError(error);
 doReturnFalse:
-		renderingNeededRegardlessOfUI(); // Because unlike many UIs we've already gone and drawn the QWERTY interface on
-		                                 // the pads.
+		renderingNeededRegardlessOfUI();
 		return false;
 	}
-
-	Error error;
 
 	String searchFilename;
 	searchFilename.set(&currentSong->name);
@@ -97,22 +96,36 @@ gotError:
 
 	indicator_leds::blinkLed(IndicatorLED::SESSION_VIEW);
 
+	// For an already-saved song, immediately open the Overwrite? prompt (OK / New version) without showing QWERTY yet
+	FileItem* currentFileItem = getCurrentFileItem();
+	bool openOverwriteDirectly =
+	    (!currentSong->name.isEmpty() && currentFileItem != nullptr && !currentFileItem->isFolder);
+
+	if (openOverwriteDirectly) {
+		context_menu::overwriteFile.currentSaveUI = this;
+		context_menu::overwriteFile.openedDirectlyFromSave = true;
+	}
+	else {
+		drawKeys();
+		PadLEDs::clearSideBar();
+		keysDrawn = true;
+	}
+
 	focusRegained();
 	// do this after focus regained, otherwise the first scroll starts
 	// from the beginning instead of showing the incremented number
 	enteredTextEditPos = 0; // enteredText.getLength();
 
-	// For an already-saved song, immediately open the Overwrite? prompt (OK / New version)
-	FileItem* currentFileItem = getCurrentFileItem();
-	if (!currentSong->name.isEmpty() && currentFileItem != nullptr && !currentFileItem->isFolder) {
-		context_menu::overwriteFile.currentSaveUI = this;
-		context_menu::overwriteFile.openedDirectlyFromSave = true;
+	if (openOverwriteDirectly) {
 		if (context_menu::overwriteFile.setupAndCheckAvailability()) {
 			display->setNextTransitionDirection(1);
 			openUI(&context_menu::overwriteFile);
 		}
 		else {
 			context_menu::overwriteFile.openedDirectlyFromSave = false;
+			drawKeys();
+			PadLEDs::clearSideBar();
+			keysDrawn = true;
 		}
 	}
 
@@ -121,6 +134,11 @@ gotError:
 
 void SaveSongUI::focusRegained() {
 	collectingSamples = false;
+	if (!keysDrawn && !context_menu::overwriteFile.openedDirectlyFromSave) {
+		drawKeys();
+		PadLEDs::clearSideBar();
+		keysDrawn = true;
+	}
 	return SaveUI::focusRegained();
 }
 
