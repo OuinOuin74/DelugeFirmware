@@ -407,6 +407,8 @@ bool readButtonsAndPads() {
 }
 
 void setUIForLoadedSong(Song* song) {
+	automationView.onArrangerView = false;
+	arrangerView.lastInteractedClipInstance = nullptr;
 
 	UI* newUI;
 	Clip* currentClip = song->getCurrentClip();

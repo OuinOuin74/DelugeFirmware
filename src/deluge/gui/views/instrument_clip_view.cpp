@@ -207,6 +207,7 @@ doOther:
 				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
 			}
 
+			automationView.onArrangerView = false;
 			changeRootUI(&automationView);
 		}
 	}
@@ -565,6 +566,8 @@ doOther:
 				    deluge::l10n::get(deluge::l10n::String::STRING_FOR_AT_LEAST_ONE_ROW_NEEDS_TO_HAVE_NOTES));
 			}
 			else {
+				cancelAllAuditioning();
+
 				char modelStackMemory[MODEL_STACK_MAX_SIZE];
 				ModelStackWithTimelineCounter* modelStack =
 				    currentSong->setupModelStackWithCurrentClip(modelStackMemory);
@@ -1006,7 +1009,7 @@ void InstrumentClipView::copyNotes() {
 			noteRowYDisplay = yVisual - getCurrentInstrumentClip()->yScroll;
 		}
 		if (isFilteredCopy) {
-			if (!auditionPadIsPressed[noteRowYDisplay])
+			if (noteRowYDisplay < 0 || noteRowYDisplay >= kDisplayHeight || !auditionPadIsPressed[noteRowYDisplay])
 				continue;
 		}
 
@@ -1501,6 +1504,7 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
 				automationView.automationParamType = AutomationParamType::NOTE_VELOCITY;
 				clip->lastSelectedParamShortcutX = x;
 				clip->lastSelectedParamShortcutY = y;
+				automationView.onArrangerView = false;
 				changeRootUI(&automationView);
 				return ActionResult::DEALT_WITH;
 			}
@@ -4410,7 +4414,7 @@ void InstrumentClipView::drawAuditionSquare(uint8_t yDisplay, RGB thisImage[]) {
 				holdingDown = true;
 			}
 			else if (view.thingPressedForMidiLearn == MidiLearn::DRUM_INPUT) {
-				holdingDown = (&noteRow->drum->midiInput == view.learnedThing);
+				holdingDown = (noteRow && noteRow->drum && &noteRow->drum->midiInput == view.learnedThing);
 			}
 
 			if (holdingDown) {

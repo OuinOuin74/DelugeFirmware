@@ -441,10 +441,14 @@ ActionResult Slicer::buttonAction(deluge::hid::Button b, bool on, bool inCardRou
 			Drum* drum = kit->firstDrum;
 			SoundDrum* soundDrum = (SoundDrum*)drum;
 			MultisampleRange* range = (MultisampleRange*)soundDrum->sources[0].getOrCreateFirstRange();
-			Sample* sample = (Sample*)range->sampleHolder.audioFile;
-			range->sampleHolder.startPos = 0;
-			range->sampleHolder.endPos = sample->lengthInSamples;
-			range->sampleHolder.transpose = 0;
+			if (range != nullptr) {
+				Sample* sample = (Sample*)range->sampleHolder.audioFile;
+				range->sampleHolder.startPos = 0;
+				if (sample != nullptr) {
+					range->sampleHolder.endPos = sample->lengthInSamples;
+				}
+				range->sampleHolder.transpose = 0;
+			}
 		}
 
 		display->setNextTransitionDirection(-1);

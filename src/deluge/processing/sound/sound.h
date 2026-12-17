@@ -67,6 +67,7 @@ struct ParamLPF {
 class Sound : public ModControllableAudio {
 public:
 	Sound();
+	[[nodiscard]] bool isSound() const override { return true; }
 
 	Patcher patcher;
 

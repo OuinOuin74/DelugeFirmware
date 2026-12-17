@@ -308,6 +308,7 @@ doOther:
 				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
 			}
 
+			automationView.onArrangerView = false;
 			changeRootUI(&automationView);
 		}
 	}

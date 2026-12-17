@@ -70,6 +70,9 @@ void KeyboardLayoutInKey::offsetPads(int32_t offset, bool shiftEnabled) {
 	int32_t lowestScrolledNote = padIndexFromNote(getLowestClipNote());
 	int32_t highestScrolledNote =
 	    (padIndexFromNote(getHighestClipNote()) - ((kDisplayHeight - 1) * state.rowInterval + kDisplayWidth - 1));
+	if (highestScrolledNote < lowestScrolledNote) {
+		highestScrolledNote = lowestScrolledNote;
+	}
 
 	// Make sure current value is in bounds
 	state.scrollOffset = std::clamp(state.scrollOffset, lowestScrolledNote, highestScrolledNote);

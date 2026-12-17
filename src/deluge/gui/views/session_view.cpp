@@ -320,6 +320,7 @@ moveAfterClipInstance:
 				    currentSong->xScroll[NAVIGATION_ARRANGEMENT] + howMuchLater;
 				arrangerView.pressedClipInstanceOutput = clip->output;
 				arrangerView.pressedClipInstanceIsInValidPosition = true;
+				arrangerView.lastInteractedClipInstance = newInstance;
 
 				currentUIMode = UI_MODE_HOLDING_ARRANGEMENT_ROW;
 
@@ -519,7 +520,7 @@ changeOutputType:
 
 					// don't allow clip type change if clip is not empty
 					// only impose this restriction if switching to/from kit clip
-					if (((getCurrentOutputType() == OutputType::KIT) || (newOutputType == OutputType::KIT))
+					if (((instrumentClip->output->type == OutputType::KIT) || (newOutputType == OutputType::KIT))
 					    && !instrumentClip->isEmpty()) {
 						return ActionResult::DEALT_WITH;
 					}
@@ -1607,7 +1608,11 @@ doGetInstrument:
 	}
 
 	int32_t index = yDisplay + currentSong->songViewYScroll;
-	if (index <= 0) {
+	if (currentSong->sessionClips.getNumElements() == 0) {
+		index = 0;
+		newClip->section = 0;
+	}
+	else if (index <= 0) {
 		index = 0;
 		newClip->section = currentSong->sessionClips.getClipAtIndex(0)->section;
 		currentSong->songViewYScroll++;
@@ -1689,10 +1694,19 @@ void SessionView::removeClip(Clip* clip) {
 
 	int32_t clipIndex = currentSong->sessionClips.getIndexForClip(clip);
 
-	// If last session Clip left, just don't allow. Easiest
-	if (currentSong->sessionClips.getNumElements() == 1) {
-		display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_CANT_REMOVE_FINAL_CLIP));
-		return;
+	// If last non-pending-overdub session Clip left, don't allow removing it
+	// (stopping playback deletes pending overdubs and would leave a 0-clip song)
+	if (!clip->isPendingOverdub) {
+		int32_t nonPendingCount = 0;
+		for (int32_t c = 0; c < currentSong->sessionClips.getNumElements(); c++) {
+			if (!currentSong->sessionClips.getClipAtIndex(c)->isPendingOverdub) {
+				nonPendingCount++;
+			}
+		}
+		if (nonPendingCount <= 1) {
+			display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_CANT_REMOVE_FINAL_CLIP));
+			return;
+		}
 	}
 
 	// If this Clip is the inputTickScaleClip
@@ -1982,7 +1996,8 @@ void SessionView::setCentralLEDStates() {
 }
 
 uint32_t SessionView::getMaxZoom() {
-	return currentSong->getLongestClip(true, false)->getMaxZoom();
+	Clip* clip = currentSong->getLongestClip(true, false);
+	return clip ? clip->getMaxZoom() : (kDefaultClipLength / kDisplayWidth);
 }
 
 void SessionView::cloneClip(uint8_t yDisplayFrom, uint8_t yDisplayTo) {
@@ -2192,7 +2207,7 @@ void SessionView::graphicsRoutine() {
 				int32_t newXScroll = xScrollBeforeFollowingAutoExtendingLinearRecording;
 				xScrollBeforeFollowingAutoExtendingLinearRecording = -1;
 
-				if (newXScroll != currentSong->xZoom[NAVIGATION_CLIP]) {
+				if (newXScroll != currentSong->xScroll[NAVIGATION_CLIP]) {
 					horizontalScrollForLinearRecording(newXScroll);
 				}
 			}
@@ -2266,7 +2281,8 @@ int32_t SessionView::getClipPlaceOnScreen(Clip* clip) {
 }
 
 uint32_t SessionView::getMaxLength() {
-	return currentSong->getLongestClip(true, false)->loopLength;
+	Clip* clip = currentSong->getLongestClip(true, false);
+	return clip ? clip->loopLength : kDefaultClipLength;
 }
 
 bool SessionView::setupScroll(uint32_t oldScroll) {
@@ -3728,6 +3744,13 @@ ActionResult SessionView::gridHandlePadsEdit(int32_t x, int32_t y, int32_t on, C
 			// we've either created or selected a clip, so set it to be current
 			currentSong->setCurrentClip(clip);
 
+			// If a section pad was held (possibly with temporary overscroll / reorder), settle it before switching modes
+			if (isUIModeActive(UI_MODE_HOLDING_SECTION_PAD)) {
+				gridFinishSectionMove(true);
+				currentSong->songGridScrollY =
+				    std::clamp<int32_t>(currentSong->songGridScrollY, 0, kMaxNumSections - kGridHeight);
+			}
+
 			// Allow clip control (selection)
 			currentUIMode = UI_MODE_CLIP_PRESSED_IN_SONG_VIEW;
 			performActionOnPadRelease = true;
@@ -3803,6 +3826,8 @@ void SessionView::gridFinishNewTrackClipCreation(int32_t x, int32_t y, uint32_t 
 		renderViewDisplay();
 	}
 	else {
+		gridFirstPressedX = x;
+		gridFirstPressedY = y;
 		currentUIMode = UI_MODE_CLIP_PRESSED_IN_SONG_VIEW;
 		performActionOnPadRelease = false;
 		view.displayOutputName(clip->output, true, clip);

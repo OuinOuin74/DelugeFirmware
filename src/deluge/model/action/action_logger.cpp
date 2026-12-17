@@ -23,6 +23,7 @@
 #include "gui/views/audio_clip_view.h"
 #include "gui/views/automation_view.h"
 #include "gui/views/instrument_clip_view.h"
+#include "gui/views/performance_session_view.h"
 #include "gui/views/session_view.h"
 #include "gui/views/view.h"
 #include "hid/display/display.h"
@@ -209,7 +210,7 @@ traverseClips:
 		// newAction->modKnobModeSongView = currentSong->modKnobMode;
 		newAction->affectEntireSongView = currentSong->affectEntire;
 
-		newAction->view = getCurrentUI();
+		newAction->view = getRootUI();
 		newAction->viewIsArrangersAutomation = arrangersAutomationViewIsRoot();
 		newAction->currentClip = getCurrentClip();
 	}
@@ -387,6 +388,7 @@ enum class Animation {
 	EXIT_AUTOMATION_VIEW,
 	ENTER_ARRANGERS_AUTOMATION_VIEW,
 	EXIT_ARRANGERS_AUTOMATION_VIEW,
+	TO_PERFORMANCE_VIEW,
 };
 
 // doNavigation and updateVisually are only false when doing one of those undo-Clip-resize things as part of another
@@ -433,12 +435,29 @@ void ActionLogger::revertAction(Action* action, bool updateVisually, bool doNavi
 				else if (action->view == &sessionView) {
 					whichAnimation = Animation::ARRANGEMENT_TO_SESSION;
 				}
+				else if (action->view == &performanceSessionView) {
+					whichAnimation = Animation::TO_PERFORMANCE_VIEW;
+				}
 				else {
 					whichAnimation = Animation::ARRANGEMENT_TO_CLIP_MINDER;
 				}
 			}
 			else if (inArrangersAutomation) {
 				// Its own action: stay, with no scroll or zoom of the clip's navigation
+			}
+			else if (action->view == &performanceSessionView && getCurrentUI() != &performanceSessionView) {
+				whichAnimation = Animation::TO_PERFORMANCE_VIEW;
+			}
+			else if (getCurrentUI() == &performanceSessionView && action->view != &performanceSessionView) {
+				if (action->view == &sessionView) {
+					whichAnimation = Animation::ARRANGEMENT_TO_SESSION;
+				}
+				else if (action->view == &arrangerView) {
+					whichAnimation = Animation::SESSION_TO_ARRANGEMENT;
+				}
+				else {
+					whichAnimation = Animation::ARRANGEMENT_TO_CLIP_MINDER;
+				}
 			}
 
 			// Switching between session / arranger
@@ -659,6 +678,7 @@ currentClipSwitchedOver:
 	}
 
 	else if (whichAnimation == Animation::ENTER_AUTOMATION_VIEW) {
+		automationView.onArrangerView = false;
 		changeRootUI(&automationView);
 	}
 
@@ -670,12 +690,17 @@ currentClipSwitchedOver:
 
 	else if (whichAnimation == Animation::EXIT_ARRANGERS_AUTOMATION_VIEW) {
 		automationView.resetShortcutBlinking();
+		automationView.onArrangerView = false;
 		changeRootUI(&arrangerView);
 	}
 
 	else if (whichAnimation == Animation::EXIT_AUTOMATION_VIEW) {
 		automationView.resetShortcutBlinking();
-		if (getCurrentClip()->type == ClipType::INSTRUMENT) {
+		automationView.onArrangerView = false;
+		if (getCurrentClip() == nullptr) {
+			changeRootUI(&sessionView);
+		}
+		else if (getCurrentClip()->type == ClipType::INSTRUMENT) {
 			changeRootUI(&instrumentClipView);
 		}
 		else {
@@ -704,13 +729,17 @@ currentClipSwitchedOver:
 			automationView.resetShortcutBlinking();
 			automationView.onArrangerView = false;
 		}
-		if (getCurrentClip()->type == ClipType::AUDIO) {
+		if (getCurrentClip() == nullptr) {
+			changeRootUI(&sessionView);
+		}
+		else if (getCurrentClip()->type == ClipType::AUDIO) {
 			changeRootUI(&audioClipView);
 		}
 		else if (getCurrentInstrumentClip()->onKeyboardScreen) {
 			changeRootUI(&keyboardScreen);
 		}
 		else if (getCurrentClip()->onAutomationClipView) {
+			automationView.onArrangerView = false;
 			changeRootUI(&automationView);
 		}
 		else {
@@ -725,8 +754,17 @@ currentClipSwitchedOver:
 	else if (whichAnimation == Animation::ARRANGEMENT_TO_SESSION) {
 		if (arrangersAutomationViewIsRoot()) {
 			automationView.resetShortcutBlinking();
+			automationView.onArrangerView = false;
 		}
 		changeRootUI(&sessionView);
+	}
+
+	else if (whichAnimation == Animation::TO_PERFORMANCE_VIEW) {
+		if (arrangersAutomationViewIsRoot()) {
+			automationView.resetShortcutBlinking();
+			automationView.onArrangerView = false;
+		}
+		changeRootUI(&performanceSessionView);
 	}
 
 	if (updateVisually) {

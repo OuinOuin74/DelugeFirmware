@@ -1739,17 +1739,20 @@ void View::setModLedStates() {
 			break;
 		}
 		case UIType::ARRANGER_VIEW: {
-			Output* output = arrangerView.outputsOnScreen[arrangerView.yPressedEffective];
+			if (arrangerView.yPressedEffective >= 0 && arrangerView.yPressedEffective < kDisplayHeight) {
+				Output* output = arrangerView.outputsOnScreen[arrangerView.yPressedEffective];
 
-			if (output) {
-				if (currentSong->getClipWithOutput(output)->onAutomationClipView) {
-					onAutomationClipView = true;
+				if (output) {
+					Clip* clip = currentSong->getClipWithOutput(output);
+					if (clip && clip->onAutomationClipView) {
+						onAutomationClipView = true;
+					}
 				}
 			}
 			break;
 		}
 		case UIType::KEYBOARD_SCREEN:
-			if (getCurrentClip()->onAutomationClipView) {
+			if (getCurrentClip() && getCurrentClip()->onAutomationClipView) {
 				onAutomationClipView = true;
 			}
 			break;

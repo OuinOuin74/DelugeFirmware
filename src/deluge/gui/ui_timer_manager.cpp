@@ -17,6 +17,7 @@
 
 #include "gui/ui_timer_manager.h"
 #include "definitions_cxx.hpp"
+#include "extern.h"
 #include "gui/ui/keyboard/keyboard_screen.h"
 #include "gui/ui/sound_editor.h"
 #include "gui/views/automation_view.h"
@@ -146,8 +147,9 @@ void UITimerManager::routine() {
 					break;
 				}
 				case TimerName::BACK_MENU_EXIT: {
-
-					getCurrentUI()->exitUI();
+					if (!sdRoutineLock && getRootUI() != nullptr && currentUIMode == UI_MODE_NONE) {
+						getCurrentUI()->exitUI();
+					}
 					break;
 				}
 

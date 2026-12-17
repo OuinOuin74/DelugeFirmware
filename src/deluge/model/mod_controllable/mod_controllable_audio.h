@@ -65,6 +65,7 @@ public:
 	ModControllableAudio();
 	virtual ~ModControllableAudio();
 	virtual void cloneFrom(ModControllableAudio* other);
+	[[nodiscard]] virtual bool isSound() const { return false; }
 
 	void processStutter(StereoSample* buffer, int32_t numSamples, ParamManager* paramManager);
 	void processReverbSendAndVolume(StereoSample* buffer, int32_t numSamples, int32_t* reverbBuffer,

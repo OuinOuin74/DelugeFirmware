@@ -63,10 +63,10 @@ public:
 	}
 
 	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) override {
-		Sound* sound = static_cast<Sound*>(modControllable);
-		if (sound == nullptr) {
+		if (modControllable == nullptr || !modControllable->isSound()) {
 			return true;
 		}
+		Sound* sound = static_cast<Sound*>(modControllable);
 		Source* source = &sound->sources[whichThing];
 		return (sound->getSynthMode() == SynthMode::SUBTRACTIVE
 		        && ((source->oscType == OscType::SAMPLE && source->hasAtLeastOneAudioFileLoaded())

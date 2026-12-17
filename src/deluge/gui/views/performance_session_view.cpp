@@ -1087,17 +1087,17 @@ void PerformanceSessionView::normalPadAction(ModelStackWithThreeMainThings* mode
 	// if you're in editing mode and not editing a param, pressing an FX column will open soundEditor menu
 	// if a parameter has been assigned to that FX column
 	if (defaultEditingMode && on) {
-		int32_t lastSelectedParamShortcutX = layoutForPerformance[lastPadPress.xDisplay].xDisplay;
-		int32_t lastSelectedParamShortcutY = layoutForPerformance[lastPadPress.xDisplay].yDisplay;
+		int32_t shortcutX = layoutForPerformance[xDisplay].xDisplay;
+		int32_t shortcutY = layoutForPerformance[xDisplay].yDisplay;
 
-		// if you're not already in soundEditor, enter soundEditor
-		// or if you're already in soundEditor, check if you're in the right menu
-		if ((getCurrentUI() != &soundEditor)
-		    || ((getCurrentUI() == &soundEditor)
-		        && (soundEditor.getCurrentMenuItem()
-		            != paramShortcutsForSongView[lastSelectedParamShortcutX][lastSelectedParamShortcutY]))) {
-			soundEditor.potentialShortcutPadAction(layoutForPerformance[xDisplay].xDisplay,
-			                                       layoutForPerformance[xDisplay].yDisplay, on);
+		if (shortcutX >= 0 && shortcutX < kDisplayWidth && shortcutY >= 0 && shortcutY < kDisplayHeight) {
+			// if you're not already in soundEditor, enter soundEditor
+			// or if you're already in soundEditor, check if you're in the right menu
+			if ((getCurrentUI() != &soundEditor)
+			    || ((getCurrentUI() == &soundEditor)
+			        && (soundEditor.getCurrentMenuItem() != paramShortcutsForSongView[shortcutX][shortcutY]))) {
+				soundEditor.potentialShortcutPadAction(shortcutX, shortcutY, on);
+			}
 		}
 		// otherwise no need to do anything as you're already displaying the menu for the parameter
 	}
@@ -1323,8 +1323,8 @@ void PerformanceSessionView::resetFXColumn(ModelStackWithThreeMainThings* modelS
 
 /// reset press info and stutter when exiting performance view
 void PerformanceSessionView::releaseViewOnExit(ModelStackWithThreeMainThings* modelStack) {
-	resetPadPressInfo();
 	releaseStutter(modelStack);
+	resetPadPressInfo();
 }
 
 /// initialize pad press info structs
@@ -1336,8 +1336,14 @@ void PerformanceSessionView::resetPadPressInfo() {
 /// check if stutter is active and release it if it is
 void PerformanceSessionView::releaseStutter(ModelStackWithThreeMainThings* modelStack) {
 	if (isUIModeActive(UI_MODE_STUTTERING)) {
-		padReleaseAction(modelStack, params::Kind::UNPATCHED_GLOBAL, deluge::modulation::params::UNPATCHED_STUTTER_RATE,
-		                 lastPadPress.xDisplay, false);
+		if (lastPadPress.xDisplay >= 0 && lastPadPress.xDisplay < kDisplayWidth) {
+			padReleaseAction(modelStack, params::Kind::UNPATCHED_GLOBAL,
+			                 deluge::modulation::params::UNPATCHED_STUTTER_RATE, lastPadPress.xDisplay, false);
+		}
+		else if (view.activeModControllableModelStack.modControllable != nullptr) {
+			((ModControllableAudio*)view.activeModControllableModelStack.modControllable)
+			    ->endStutter((ParamManagerForTimeline*)view.activeModControllableModelStack.paramManager);
+		}
 	}
 }
 
@@ -1550,12 +1556,14 @@ ActionResult PerformanceSessionView::verticalEncoderAction(int32_t offset, bool 
 
 /// why do I need this? (code won't compile without it)
 uint32_t PerformanceSessionView::getMaxZoom() {
-	return currentSong->getLongestClip(true, false)->getMaxZoom();
+	Clip* clip = currentSong->getLongestClip(true, false);
+	return clip ? clip->getMaxZoom() : (kDefaultClipLength / kDisplayWidth);
 }
 
 /// why do I need this? (code won't compile without it)
 uint32_t PerformanceSessionView::getMaxLength() {
-	return currentSong->getLongestClip(true, false)->loopLength;
+	Clip* clip = currentSong->getLongestClip(true, false);
+	return clip ? clip->loopLength : kDefaultClipLength;
 }
 
 /// updates the display if the mod encoder has just updated the same parameter currently being held / last held

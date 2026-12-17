@@ -166,6 +166,7 @@ bool isUIOpen(UI* ui);
 void setRootUILowLevel(UI* newUI);
 void swapOutRootUILowLevel(UI* newUI);
 void nullifyUIs();
+void restoreNullifiedUIs();
 bool rootUIIsTimelineView();
 bool currentUIIsClipMinderScreen();
 bool rootUIIsClipMinderScreen();

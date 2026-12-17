@@ -63,8 +63,11 @@ public:
 		};
 	}
 	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) override {
+		if (modControllable == nullptr || !modControllable->isSound()) {
+			return true;
+		}
 		Sound* sound = static_cast<Sound*>(modControllable);
-		return ((sound == nullptr) || sound->synthMode != ::SynthMode::FM);
+		return (sound->synthMode != ::SynthMode::FM);
 	}
 };
 } // namespace deluge::gui::menu_item::filter

@@ -358,7 +358,7 @@ int32_t ClipView::getTickSquare() {
 			int32_t newXScroll = xScrollBeforeFollowingAutoExtendingLinearRecording;
 			xScrollBeforeFollowingAutoExtendingLinearRecording = -1;
 
-			if (newXScroll != currentSong->xZoom[NAVIGATION_CLIP]) {
+			if (newXScroll != currentSong->xScroll[NAVIGATION_CLIP]) {
 				horizontalScrollForLinearRecording(newXScroll);
 			}
 		}

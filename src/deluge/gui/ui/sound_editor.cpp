@@ -247,11 +247,11 @@ void SoundEditor::displayOrLanguageChanged() {
 void SoundEditor::setLedStates() {
 	indicator_leds::setLedState(IndicatorLED::SAVE, false); // In case we came from the save-Instrument UI
 
+	bool hasClip = !inSettingsMenu() && !inSongMenu() && (getCurrentClip() != nullptr);
 	indicator_leds::setLedState(IndicatorLED::SYNTH, !inSettingsMenu() && !editingKit() && currentSound);
 	indicator_leds::setLedState(IndicatorLED::KIT, !inSettingsMenu() && editingKit() && currentSound);
-	indicator_leds::setLedState(IndicatorLED::MIDI,
-	                            !inSettingsMenu() && getCurrentOutputType() == OutputType::MIDI_OUT);
-	indicator_leds::setLedState(IndicatorLED::CV, !inSettingsMenu() && getCurrentOutputType() == OutputType::CV);
+	indicator_leds::setLedState(IndicatorLED::MIDI, hasClip && getCurrentOutputType() == OutputType::MIDI_OUT);
+	indicator_leds::setLedState(IndicatorLED::CV, hasClip && getCurrentOutputType() == OutputType::CV);
 
 	indicator_leds::setLedState(IndicatorLED::CROSS_SCREEN_EDIT, false);
 	indicator_leds::setLedState(IndicatorLED::SCALE_MODE, false);
@@ -374,7 +374,7 @@ ActionResult SoundEditor::buttonAction(deluge::hid::Button b, bool on, bool inCa
 
 	// Save button
 	else if (b == SAVE) {
-		if (on && (currentUIMode == UI_MODE_NONE) && !inSettingsMenu() && !inSongMenu()
+		if (on && (currentUIMode == UI_MODE_NONE) && !inSettingsMenu() && !inSongMenu() && (getCurrentClip() != nullptr)
 		    && getCurrentClip()->type != ClipType::AUDIO) {
 			if (inCardRoutine) {
 				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
@@ -887,10 +887,11 @@ ActionResult SoundEditor::timerCallback() {
 }
 
 void SoundEditor::markInstrumentAsEdited() {
-	if (!inSettingsMenu()) {
+	if (!inSettingsMenu() && !inSongMenu() && (getCurrentClip() != nullptr)
+	    && (getCurrentClip()->type == ClipType::INSTRUMENT)) {
 		Instrument* inst = getCurrentInstrument();
 		if (inst) {
-			getCurrentInstrument()->beenEdited();
+			inst->beenEdited();
 		}
 	}
 }
@@ -1347,7 +1348,15 @@ void SoundEditor::modEncoderAction(int32_t whichModEncoder, int32_t offset) {
 
 			// Otherwise, everything's fine
 			else {
-				getCurrentMenuItem()->learnKnob(nullptr, whichModEncoder, getCurrentOutput()->modKnobMode, 255);
+				uint8_t modKnobMode = 0;
+				if (!inSettingsMenu() && !inSongMenu() && (getCurrentClip() != nullptr)) {
+					modKnobMode = getCurrentOutput()->modKnobMode;
+				}
+				else if (!inSettingsMenu() && currentModControllable != nullptr
+				         && currentModControllable->getModKnobMode() != nullptr) {
+					modKnobMode = *currentModControllable->getModKnobMode();
+				}
+				getCurrentMenuItem()->learnKnob(nullptr, whichModEncoder, modKnobMode, 255);
 			}
 		}
 

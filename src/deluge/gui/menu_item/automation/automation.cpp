@@ -85,6 +85,7 @@ ActionResult Automation::buttonAction(deluge::hid::Button b, bool on, bool inCar
 			// swap out background UI from automation view to the previous UI
 			else if (automationView.onMenuView) {
 				automationView.onMenuView = false;
+				automationView.onArrangerView = false;
 				automationView.resetInterpolationShortcutBlinking();
 				automationView.resetPadSelectionShortcutBlinking();
 				swapOutRootUILowLevel(automationView.previousUI);
@@ -106,6 +107,7 @@ ActionResult Automation::buttonAction(deluge::hid::Button b, bool on, bool inCar
 				// because you just entered a new menu or backed out of the current param menu
 				if (automationView.onMenuView) {
 					automationView.onMenuView = false;
+					automationView.onArrangerView = false;
 					automationView.resetInterpolationShortcutBlinking();
 					automationView.resetPadSelectionShortcutBlinking();
 					swapOutRootUILowLevel(automationView.previousUI);

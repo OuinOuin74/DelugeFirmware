@@ -259,10 +259,10 @@ void LoadSongUI::performLoad() {
 	display->displayLoadingAnimationText("Loading");
 	nullifyUIs();
 
-	deletedPartsOfOldSong = true;
-
 	// If not currently playing, don't load both songs at once (this avoids any RAM overfilling, fragmentation etc.)
 	if (!playbackHandler.isEitherClockActive()) {
+		deletedPartsOfOldSong = true;
+
 		// Otherwise, a timer might get called and try to access Clips that we may have deleted below (really?)
 		uiTimerManager.unsetTimer(TimerName::PLAY_ENABLE_FLASH);
 
@@ -295,6 +295,7 @@ fail:
 
 		// Otherwise, stay here in this UI
 		else {
+			restoreNullifiedUIs();
 			displayText(false);
 		}
 		currentUIMode = UI_MODE_NONE;
@@ -328,6 +329,10 @@ gotErrorAfterCreatingSong:
 	bool success = storageManager.closeFile();
 
 	if (!success) {
+		void* toDealloc = dynamic_cast<void*>(preLoadedSong);
+		preLoadedSong->~Song();
+		delugeDealloc(toDealloc);
+		preLoadedSong = NULL;
 		display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_ERROR_LOADING_SONG));
 		goto fail;
 	}

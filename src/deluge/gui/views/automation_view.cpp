@@ -659,9 +659,9 @@ void AutomationView::performActualRender(RGB image[][kDisplayWidth + kSideBarWid
                                          uint32_t xZoom, int32_t renderWidth, int32_t imageWidth,
                                          bool drawUndefinedArea) {
 
-	Clip* clip = getCurrentClip();
-	Output* output = clip->output;
-	OutputType outputType = output->type;
+	Clip* clip = getEditedClip();
+	Output* output = getEditedOutput(clip);
+	OutputType outputType = getEditedOutputType(output);
 
 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
 	ModelStackWithTimelineCounter* modelStackWithTimelineCounter = nullptr;
@@ -1152,9 +1152,9 @@ void AutomationView::renderDisplay(int32_t knobPosLeft, int32_t knobPosRight, bo
 		return;
 	}
 
-	Clip* clip = getCurrentClip();
-	Output* output = clip->output;
-	OutputType outputType = output->type;
+	Clip* clip = getEditedClip();
+	Output* output = getEditedOutput(clip);
+	OutputType outputType = getEditedOutputType(output);
 
 	// if you're not in a MIDI instrument clip, convert the knobPos to the same range as the menu (0-50)
 	if (inAutomationEditor() && (onArrangerView || outputType != OutputType::MIDI_OUT)) {
@@ -1256,7 +1256,7 @@ void AutomationView::renderAutomationEditorDisplayOLED(Clip* clip, OutputType ou
 		modelStackWithParam = getModelStackWithParamForClip(modelStack, clip);
 	}
 
-	char const* isAutomated;
+	char const* isAutomated = l10n::get(l10n::String::STRING_FOR_AUTOMATION_OFF);
 
 	// check if Parameter is currently automated so that the automation status can be drawn on
 	// the screen with the Parameter Name
@@ -1835,6 +1835,7 @@ passToOthers:
 			if (padSelectionOn) {
 				initPadSelection();
 			}
+			endFoldedVelocityPadPresses();
 		}
 
 		// if you just toggle playback off, re-render 7SEG display
@@ -2802,10 +2803,10 @@ void AutomationView::velocityEditPadAction(ModelStackWithNoteRow* modelStackWith
 						}
 					}
 
-					//	DEF_STACK_STRING_BUF(numSquare, 50);
-					//	numSquare.append("Squares: ");
-					//	numSquare.appendInt(numSquares);
-					//	numSquare.append("\n");
+					// Only compute a velocity ramp if at least two note heads lie between the two pressed columns
+					if (numSquares < 2) {
+						break;
+					}
 
 					// calculate start and end velocity for long press
 					int32_t leftPadSelectedVelocity;
@@ -2824,12 +2825,6 @@ void AutomationView::velocityEditPadAction(ModelStackWithNoteRow* modelStackWith
 						rightPadSelectedY = getYFromVelocity(rightPadSelectedVelocity);
 					}
 
-					//	numSquare.append("L: ");
-					//	numSquare.appendInt(leftPadSelectedVelocity);
-					//	numSquare.append(" R: ");
-					//	numSquare.appendInt(rightPadSelectedVelocity);
-					//	numSquare.append("\n");
-
 					// calculate increment from first pad to last pad
 					float multiPadPressVelocityIncrementFloat =
 					    static_cast<float>((rightPadSelectedVelocity - leftPadSelectedVelocity)) / (numSquares - 1);
@@ -2839,10 +2834,6 @@ void AutomationView::velocityEditPadAction(ModelStackWithNoteRow* modelStackWith
 					if (leftPadSelectedVelocity < rightPadSelectedVelocity) {
 						multiPadPressVelocityIncrement = std::abs(multiPadPressVelocityIncrement);
 					}
-
-					//	numSquare.append("Inc: ");
-					//	numSquare.appendInt(multiPadPressVelocityIncrement);
-					//	display->displayPopup(numSquare.c_str());
 
 					// update multi pad press selection indicator
 					multiPadPressSelected = true;
@@ -4919,8 +4910,8 @@ void AutomationView::getLastSelectedParamShortcut(Clip* clip) {
 }
 
 void AutomationView::getLastSelectedParamArrayPosition(Clip* clip) {
-	Output* output = clip->output;
-	OutputType outputType = output->type;
+	Output* output = getEditedOutput(clip);
+	OutputType outputType = getEditedOutputType(output);
 
 	// if you're in arranger view or in a non-midi, non-cv clip (e.g. audio, synth, kit)
 	if (onArrangerView || outputType != OutputType::CV) {
@@ -5037,10 +5028,11 @@ void AutomationView::initPadSelection() {
 	numNotesSelected = 0;
 	selectedPadPressed = 0;
 
-	// make sure no active presses remain when exiting pad selection mode
-	if (inNoteEditor() && isUIModeActive(UI_MODE_NOTES_PRESSED)) {
+	// make sure no active presses remain when exiting pad selection mode or switching editors
+	if (isUIModeActive(UI_MODE_NOTES_PRESSED)) {
 		instrumentClipView.endAllEditPadPresses();
 	}
+	endFoldedVelocityPadPresses();
 
 	resetPadSelectionShortcutBlinking();
 }
@@ -5327,8 +5319,7 @@ void AutomationView::handleAutomationSinglePadPress(ModelStackWithAutoParam* mod
                                                     int32_t xDisplay, int32_t yDisplay, int32_t effectiveLength,
                                                     int32_t xScroll, int32_t xZoom) {
 
-	Output* output = clip->output;
-	OutputType outputType = output->type;
+	OutputType outputType = getEditedOutputType(getEditedOutput(clip));
 
 	// this means you are editing a parameter's value
 	if (inAutomationEditor()) {
@@ -5484,7 +5475,7 @@ void AutomationView::handleAutomationMultiPadPress(ModelStackWithAutoParam* mode
 		// otherwise if it's a regular long press, calculate values from the y position of the pads
 		// pressed
 		else {
-			OutputType outputType = clip->output->type;
+			OutputType outputType = getEditedOutputType(getEditedOutput(clip));
 			firstPadValue =
 			    calculateAutomationKnobPosForPadPress(modelStackWithParam, outputType, firstPadY) + kKnobPosOffset;
 			secondPadValue =

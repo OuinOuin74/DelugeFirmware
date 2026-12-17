@@ -171,11 +171,15 @@ UI* getUIUpOneLevel(int32_t numLevelsUp) {
 
 // If UI not found, chaos
 void closeUI(UI* uiToClose) {
+	if (numUIsOpen <= 1) {
+		return;
+	}
 
 	bool redrawMainPads = false;
 	bool redrawSidebar = false;
 
 	int32_t u;
+	bool found = false;
 	for (u = numUIsOpen - 1; u >= 1; u--) {
 
 		UI* thisUI = uiNavigationHierarchy[u];
@@ -183,8 +187,12 @@ void closeUI(UI* uiToClose) {
 		redrawSidebar |= thisUI->renderSidebar();
 
 		if (thisUI == uiToClose) {
+			found = true;
 			break;
 		}
+	}
+	if (!found) {
+		return;
 	}
 
 	UI* newUI = uiNavigationHierarchy[u - 1];
@@ -252,12 +260,24 @@ bool isUIOpen(UI* ui) {
 	return false;
 }
 
+static int32_t numUIsBeforeNullifying = 0;
+
 void nullifyUIs() {
 	lastUIBeforeNullifying = getCurrentUI();
+	numUIsBeforeNullifying = numUIsOpen;
 	numUIsOpen = 0;
 }
 
+void restoreNullifiedUIs() {
+	if (numUIsOpen == 0 && numUIsBeforeNullifying > 0) {
+		numUIsOpen = numUIsBeforeNullifying;
+	}
+}
+
 void renderUIsForOled() {
+	if (numUIsOpen <= 0) {
+		return;
+	}
 	int32_t u = numUIsOpen - 1;
 	while ((u > 0) && uiNavigationHierarchy[u]->oledShowsUIUnderneath) {
 		u--;

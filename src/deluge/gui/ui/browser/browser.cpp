@@ -136,6 +136,7 @@ void Browser::emptyFileItems() {
 	AudioEngine::logAction("emptyFileItems 2");
 
 	fileItems.empty();
+	fileIndexSelected = -1;
 
 	AudioEngine::logAction("emptyFileItems 3");
 }
@@ -1505,7 +1506,7 @@ void Browser::forgetOutput(Output const* output) {
 }
 
 FileItem* Browser::getCurrentFileItem() {
-	if (fileIndexSelected == -1) {
+	if (fileIndexSelected < 0 || fileIndexSelected >= fileItems.getNumElements()) {
 		return NULL;
 	}
 	return (FileItem*)fileItems.getElementAddress(fileIndexSelected);

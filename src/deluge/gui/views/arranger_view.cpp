@@ -117,8 +117,17 @@ void ArrangerView::renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]) {
 }
 
 void ArrangerView::moveClipToSession() {
+	if (!pressedClipInstanceIsInValidPosition) {
+		return;
+	}
 	Output* output = outputsOnScreen[yPressedEffective];
+	if (!output) {
+		return;
+	}
 	ClipInstance* clipInstance = output->clipInstances.getElement(pressedClipInstanceIndex);
+	if (!clipInstance) {
+		return;
+	}
 	Clip* clip = clipInstance->clip;
 
 	// Empty ClipInstance - can't do
@@ -410,6 +419,7 @@ void ArrangerView::deleteOutput() {
 		return;
 	}
 
+	lastInteractedClipInstance = nullptr;
 	output->clipInstances.empty(); // Because none of these have Clips, this is ok
 	output->cutAllSound();
 	currentSong->deleteOrHibernateOutput(output);
@@ -441,6 +451,7 @@ void ArrangerView::clearArrangement() {
 	// improve on because the deletion of the Clips themselves, where there are arrangement-only ones, causes the
 	// calling of output->pickAnActiveClipIfPossible. So we have to ensure that extra ClipInstances don't exist at any
 	// instant in time, or else it'll look at those to pick the new activeClip, which might not exist anymore.
+	lastInteractedClipInstance = nullptr;
 	for (Output* output = currentSong->firstOutput; output; output = output->next) {
 		for (int32_t i = output->clipInstances.getNumElements() - 1; i >= 0; i--) {
 			deleteClipInstance(output, i, output->clipInstances.getElement(i), action, false);
@@ -1168,7 +1179,8 @@ void ArrangerView::deleteClipInstance(Output* output, int32_t clipInstanceIndex,
 	}
 	Clip* clip = clipInstance->clip;
 
-	// Delete the ClipInstance
+	// Delete the ClipInstance (deleting shifts/invalidates pointers into clipInstances)
+	lastInteractedClipInstance = nullptr;
 	if (!clearingWholeArrangement) {
 		output->clipInstances.deleteAtIndex(clipInstanceIndex);
 	}
@@ -1552,8 +1564,13 @@ justGetOut:
 
 					// Or if yes we do want to do some action...
 					else {
-						ClipInstance* clipInstance =
-						    output->clipInstances.getElement(pressedClipInstanceIndex); // Can't fail, I think?
+						if (!output || !pressedClipInstanceIsInValidPosition) {
+							goto justGetOut;
+						}
+						ClipInstance* clipInstance = output->clipInstances.getElement(pressedClipInstanceIndex);
+						if (!clipInstance) {
+							goto justGetOut;
+						}
 
 						// If pressed head, delete
 						if (pressedHead) {
@@ -2950,6 +2967,7 @@ ActionResult ArrangerView::verticalScrollOneSquare(int32_t direction) {
 
 	// Or if dragging ClipInstance vertically
 	else if (draggingClipInstance) {
+		actionOnDepress = false;
 		Output* newOutput = currentSong->getOutputFromIndex(yPressedEffective + currentSong->arrangementYScroll);
 
 		putDraggedClipInstanceInNewPosition(newOutput);
