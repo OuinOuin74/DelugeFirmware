@@ -866,6 +866,9 @@ enum class String : size_t {
 	STRING_FOR_TIME_STRETCH_CLASSIC,
 	STRING_FOR_TIME_STRETCH_HQ,
 
+	// string for saving incremented song version in overwrite prompt
+	STRING_FOR_NEW_VERSION,
+
 	STRING_LAST
 };
 

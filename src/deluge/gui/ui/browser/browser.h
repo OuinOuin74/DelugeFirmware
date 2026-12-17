@@ -150,6 +150,7 @@ protected:
 	bool shouldWrapFolderContents; // As in, wrap around at the end.
 
 	bool mayDefaultToBrandNewNameOnEntry;
+	bool autoIncrementExistingNameOnEntry = true;
 	bool qwertyAlwaysVisible;
 	// filePrefix is SONG/SYNT/SAMP etc., signifying the portion of the filesystem you're in
 	char const* filePrefix;

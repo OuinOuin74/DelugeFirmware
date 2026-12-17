@@ -634,7 +634,7 @@ useFoundFile:
 		fileIndexSelected = i;
 
 		// Usually we'll just use that file.
-		if (!mayDefaultToBrandNewNameOnEntry || direction) {
+		if (!mayDefaultToBrandNewNameOnEntry || !autoIncrementExistingNameOnEntry || direction) {
 			goto setEnteredTextAndUseFoundFile;
 		}
 

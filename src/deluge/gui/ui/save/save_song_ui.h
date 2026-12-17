@@ -28,6 +28,7 @@ public:
 	void focusRegained();
 	// void selectEncoderAction(int8_t offset);
 	bool performSave(bool mayOverwrite = false);
+	bool incrementFilenameForNewVersion();
 
 	bool collectingSamples;
 

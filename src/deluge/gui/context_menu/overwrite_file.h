@@ -28,6 +28,7 @@ public:
 
 	char const* getTitle() override;
 	Sized<char const**> getOptions() override;
+	bool isCurrentOptionAvailable() override;
 	bool acceptCurrentOption() override;
 
 	SaveUI* currentSaveUI = nullptr;

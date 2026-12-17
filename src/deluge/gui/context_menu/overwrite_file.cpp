@@ -16,7 +16,9 @@
  */
 
 #include "gui/context_menu/overwrite_file.h"
+#include "gui/context_menu/save_song_or_instrument.h"
 #include "gui/l10n/l10n.h"
+#include "gui/ui/save/save_song_ui.h"
 #include "gui/ui/save/save_ui.h"
 #include "hid/display/display.h"
 
@@ -31,16 +33,33 @@ char const* OverwriteFile::getTitle() {
 Sized<char const**> OverwriteFile::getOptions() {
 	using enum l10n::String;
 	if (display->haveOLED()) {
-		static char const* options[] = {l10n::get(STRING_FOR_OK)};
-		return {options, 1};
+		static char const* options[] = {l10n::get(STRING_FOR_OK), l10n::get(STRING_FOR_NEW_VERSION)};
+		return {options, 2};
 	}
 	else {
-		static char const* options[] = {l10n::get(STRING_FOR_OVERWRITE)};
-		return {options, 1};
+		static char const* options[] = {l10n::get(STRING_FOR_OVERWRITE), l10n::get(STRING_FOR_NEW_VERSION)};
+		return {options, 2};
 	}
 }
 
+bool OverwriteFile::isCurrentOptionAvailable() {
+	if (currentOption == 1) {
+		return (currentSaveUI == &saveSongUI);
+	}
+	return true;
+}
+
 bool OverwriteFile::acceptCurrentOption() {
+	if (currentOption == 1 && currentSaveUI == &saveSongUI) {
+		saveSongUI.incrementFilenameForNewVersion();
+		if (getUIUpOneLevel() == &saveSongOrInstrument) {
+			display->setNextTransitionDirection(-1);
+			closeUI(&saveSongOrInstrument);
+			return true;
+		}
+		return false;
+	}
+
 	bool dealtWith = currentSaveUI->performSave(true);
 
 	return dealtWith;

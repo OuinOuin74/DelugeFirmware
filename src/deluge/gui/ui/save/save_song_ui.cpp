@@ -46,6 +46,7 @@ SaveSongUI saveSongUI{};
 SaveSongUI::SaveSongUI() {
 	filePrefix = "SONG";
 	title = "Save song";
+	autoIncrementExistingNameOnEntry = false;
 }
 
 bool SaveSongUI::opened() {
@@ -105,6 +106,30 @@ gotError:
 void SaveSongUI::focusRegained() {
 	collectingSamples = false;
 	return SaveUI::focusRegained();
+}
+
+bool SaveSongUI::incrementFilenameForNewVersion() {
+	String searchFilename;
+	Error error = getCurrentFilenameWithoutExtension(&searchFilename);
+	if (error == Error::NONE) {
+		error = searchFilename.concatenate(".XML");
+	}
+	if (error != Error::NONE) {
+		display->displayError(error);
+		return false;
+	}
+
+	autoIncrementExistingNameOnEntry = true;
+	error = arrivedInNewFolder(0, searchFilename.get(), nullptr);
+	autoIncrementExistingNameOnEntry = false;
+
+	if (error != Error::NONE) {
+		display->displayError(error);
+		return false;
+	}
+
+	qwertyVisible = true;
+	return true;
 }
 
 bool SaveSongUI::performSave(bool mayOverwrite) {
