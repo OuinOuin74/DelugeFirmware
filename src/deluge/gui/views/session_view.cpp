@@ -183,7 +183,8 @@ ActionResult SessionView::buttonAction(deluge::hid::Button b, bool on, bool inCa
 			if (inCardRoutine) {
 				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
 			}
-			transitionToViewForClip(); // May fail if no currentClip
+			// Enter the held clip, which a green-mode press may not have selected yet. Otherwise the current clip.
+			transitionToViewForClip(currentUIMode == UI_MODE_CLIP_PRESSED_IN_SONG_VIEW ? getClipForLayout() : nullptr);
 		}
 	}
 
@@ -451,7 +452,7 @@ moveAfterClipInstance:
 			}
 			else if (currentUIMode == UI_MODE_CLIP_PRESSED_IN_SONG_VIEW) {
 				actionLogger.deleteAllLogs();
-				performActionOnPadRelease = false;
+				markClipPressAsHold();
 
 				Clip* clip = getClipForLayout();
 				if (currentSong->sessionLayout == SessionLayoutType::SessionLayoutTypeGrid) {
@@ -1756,8 +1757,15 @@ extern char loopsRemainingText[];
 
 void SessionView::renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]) {
 	UI* currentUI = getCurrentUI();
-	if (currentUIMode == UI_MODE_CLIP_PRESSED_IN_SONG_VIEW && getCurrentClip()) {
-		view.displayOutputName(getCurrentClip()->output, true, getCurrentClip());
+	if (currentUIMode == UI_MODE_CLIP_PRESSED_IN_SONG_VIEW) {
+		// Name the pressed clip, which a green-mode tap doesn't make the current clip
+		Clip* clip = getClipForLayout();
+		if (clip == nullptr) {
+			clip = getCurrentClip();
+		}
+		if (clip != nullptr) {
+			view.displayOutputName(clip->output, true, clip);
+		}
 	}
 	else if (currentUI != &performanceSessionView) {
 		renderViewDisplay(currentUI == &arrangerView ? l10n::get(l10n::String::STRING_FOR_ARRANGER_VIEW)
@@ -2354,7 +2362,7 @@ void SessionView::flashPlayRoutine() {
 
 void SessionView::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
 	UI::modEncoderButtonAction(whichModEncoder, on);
-	performActionOnPadRelease = false;
+	markClipPressAsHold();
 }
 
 void SessionView::modButtonAction(uint8_t whichButton, bool on) {
@@ -2805,7 +2813,7 @@ void SessionView::midiLearnFlash() {
 }
 
 void SessionView::modEncoderAction(int32_t whichModEncoder, int32_t offset) {
-	performActionOnPadRelease = false;
+	markClipPressAsHold();
 
 	if (getCurrentUI() == this) { // This routine may also be called from the Arranger view
 		ClipNavigationTimelineView::modEncoderAction(whichModEncoder, offset);
@@ -2823,6 +2831,36 @@ Clip* SessionView::getClipForLayout() {
 		return getClipOnScreen(selectedClipYDisplay);
 	}
 	}
+}
+
+bool SessionView::gridPressIsStillTap() {
+	return performActionOnPadRelease && (AudioEngine::audioSampleTimer - selectedClipTimePressed < kShortPressTime);
+}
+
+Clip* SessionView::getClipForSelection() {
+	if (gridClipSelectionPending && gridPressIsStillTap()) {
+		return nullptr;
+	}
+	return getClipForLayout();
+}
+
+void SessionView::markClipPressAsHold() {
+	performActionOnPadRelease = false;
+	gridSelectPressedClipIfHeld();
+}
+
+void SessionView::gridSelectPressedClipIfHeld() {
+	if (!gridClipSelectionPending || gridPressIsStillTap()) {
+		return;
+	}
+	gridClipSelectionPending = false;
+	Clip* clip = getClipForLayout();
+	if (clip == nullptr) {
+		return;
+	}
+	currentSong->setCurrentClip(clip);
+	requestRendering(this, 0xFFFFFFFF, 0xFFFFFFFF);
+	view.sendMidiFollowFeedback();
 }
 
 void SessionView::selectLayout(int8_t offset) {
@@ -3854,7 +3892,7 @@ ActionResult SessionView::gridHandlePadsLaunch(int32_t x, int32_t y, int32_t on,
 		// holding one clip, then pressing a second empty clip
 		if ((gridFirstPressedX != -1 && gridFirstPressedY != -1)
 		    && (gridSecondPressedX == -1 || gridSecondPressedY == -1)) {
-			performActionOnPadRelease = false; // doing a copy paste, so don't launch clips
+			markClipPressAsHold(); // doing a copy paste, so don't launch clips
 			gridSecondPressedX = x;
 			gridSecondPressedY = y;
 			display->popupText("COPY CLIPS");
@@ -3906,17 +3944,16 @@ ActionResult SessionView::gridHandlePadsLaunchWithSelection(int32_t x, int32_t y
 			gridFirstPressedX = x;
 			gridFirstPressedY = y;
 
-			// Allow clip control (selection)
+			// The gold knobs control the clip while held, but it only becomes the selected clip once the press
+			// is a hold (see gridSelectPressedClipIfHeld). A short tap just mutes or unmutes it.
 			currentUIMode = UI_MODE_CLIP_PRESSED_IN_SONG_VIEW;
 			performActionOnPadRelease = true;
 			selectedClipTimePressed = AudioEngine::audioSampleTimer;
-			currentSong->setCurrentClip(clip);
+			gridClipSelectionPending = true;
 			view.displayOutputName(clip->output, true, clip);
 			if (display->haveOLED()) {
 				deluge::hid::display::OLED::sendMainImage();
 			}
-			// this needs to be called after the current clip is set in order to ensure that
-			// if midi follow feedback is enabled, it sends feedback for the right clip
 			view.setActiveModControllableTimelineCounter(clip);
 		}
 		// Special case, if there are already selected pads we allow immediate arming all others
@@ -3926,10 +3963,11 @@ ActionResult SessionView::gridHandlePadsLaunchWithSelection(int32_t x, int32_t y
 	}
 	else {
 		if (gridFirstPressedX == x && gridFirstPressedY == y) {
-			if (isUIModeActive(UI_MODE_CLIP_PRESSED_IN_SONG_VIEW) && performActionOnPadRelease
-			    && AudioEngine::audioSampleTimer - selectedClipTimePressed < kShortPressTime) {
-
+			if (isUIModeActive(UI_MODE_CLIP_PRESSED_IN_SONG_VIEW) && gridPressIsStillTap()) {
 				gridHandlePadsLaunchToggleArming(clip, false);
+			}
+			else {
+				gridSelectPressedClipIfHeld();
 			}
 
 			clipPressEnded();
@@ -4111,6 +4149,9 @@ void SessionView::gridTransitionToSessionView() {
 }
 
 void SessionView::gridTransitionToViewForClip(Clip* clip) {
+	// The pad that entered the clip is no longer held as a selection: the save button would otherwise delete the clip
+	// being entered while the zoom plays, and the gold knobs would then turn the deleted clip
+	gridResetPresses();
 	currentUIMode = UI_MODE_EXPLODE_ANIMATION;
 
 	auto clipX = std::clamp<int32_t>(gridXFromTrack(gridTrackIndexFromTrack(getCurrentOutput(), gridTrackCount())), 0,

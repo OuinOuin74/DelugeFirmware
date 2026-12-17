@@ -118,6 +118,10 @@ public:
 	uint8_t masterCompEditMode;
 
 	Clip* getClipForLayout();
+	/// The held clip, except a green-mode press that is still a tap (a tap only mutes, it doesn't select)
+	Clip* getClipForSelection();
+	/// The held pad is being used for something else, so it won't mute on release and is selected now
+	void markClipPressAsHold();
 
 	void copyClipName(Clip* source, Clip* target, Output* targetOutput);
 
@@ -184,6 +188,8 @@ private:
 	int32_t gridFirstPressedY = -1;
 	int32_t gridSecondPressedX = -1;
 	int32_t gridSecondPressedY = -1;
+	// Green mode with "Select in green mode": the pressed clip isn't selected until the press becomes a hold
+	bool gridClipSelectionPending = false;
 
 	inline bool gridSecondPadInactive() { return (gridSecondPressedX == -1 && gridSecondPressedY == -1); }
 
@@ -191,12 +197,17 @@ private:
 		if (first) {
 			gridFirstPressedX = -1;
 			gridFirstPressedY = -1;
+			gridClipSelectionPending = false;
 		}
 		if (second) {
 			gridSecondPressedX = -1;
 			gridSecondPressedY = -1;
 		}
 	}
+
+	bool gridPressIsStillTap();
+	/// Green mode: selects the pressed clip once the press is past the hold time or used for something else
+	void gridSelectPressedClipIfHeld();
 
 	Clip* gridCloneClip(Clip* sourceClip);
 	Clip* gridCreateClipInTrack(Output* targetOutput);

@@ -40,9 +40,9 @@ public:
 		}
 	}
 	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) override {
+		// A kit's MIDI or gate row shares the drum menu but has no Sound to record into
 		Sound* sound = static_cast<Sound*>(modControllable);
-		Source* source = &sound->sources[whichThing];
-		return (sound->getSynthMode() == SynthMode::SUBTRACTIVE);
+		return (sound != nullptr && sound->getSynthMode() == SynthMode::SUBTRACTIVE);
 	}
 
 	MenuPermission checkPermissionToBeginSession(ModControllableAudio* modControllable, int32_t whichThing,

@@ -3824,9 +3824,9 @@ doDisplayError:
 
 	setSelectedDrum(newDrum); // Does this really need to render?
 
-	// Can't fail because we just set the selected Drum
-	// TODO: what if fail because no RAM
-	bool success = soundEditor.setup(getCurrentInstrumentClip(), &menu_item::fileSelectorMenu, 0);
+	// This operation targets the new drum, even with Affect Entire on
+	bool success =
+	    soundEditor.setup(getCurrentInstrumentClip(), &menu_item::fileSelectorMenu, 0, SoundEditor::KitTarget::DRUM);
 
 	if (doRecording) {
 		success = openUI(&audioRecorder);
@@ -4587,7 +4587,8 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
 			offset = std::min((int32_t)1, std::max((int32_t)-1, offset));
 
 			// If shift button not pressed, transpose whole octave
-			if (!Buttons::isShiftButtonPressed()) {
+			bool isShift = Buttons::isShiftButtonPressed();
+			if (!isShift) {
 				// If in scale mode, an octave takes numModeNotes rows while in chromatic mode it takes 12 rows
 				instrumentClip->nudgeNotesVertically(
 				    offset * (instrumentClip->isScaleModeClip() ? modelStack->song->numModeNotes : 12), modelStack);
@@ -4595,11 +4596,25 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
 			// Otherwise, transpose single row position
 			else {
 				// Transpose just one row up or down (if not in scale mode, then it's a semitone, and if in scale mode,
-				// it's the next note in the scale)¬
+				// it's the next note in the scale)
 				instrumentClip->nudgeNotesVertically(offset, modelStack);
 			}
 			recalculateColours();
 			uiNeedsRendering(this, 0xFFFFFFFF, 0xFFFFFFFF);
+
+			if (display->haveOLED()) {
+				char bottomNote[7];
+				char topNote[7];
+				noteCodeToString(instrumentClip->getYNoteFromYDisplay(0, currentSong), bottomNote);
+				noteCodeToString(instrumentClip->getYNoteFromYDisplay(7, currentSong), topNote);
+				char const* dir = (offset < 0) ? "--" : "++";
+				char const* unit =
+				    isShift ? (instrumentClip->inScaleMode ? "INTERVAL" : "SEMITONE") : "OCTAVE";
+				char const* pad = (!isShift || strlen(bottomNote) == 2) ? "  " : " ";
+				char popupBuf[40];
+				snprintf(popupBuf, sizeof(popupBuf), "%s%s%s%s:%s", dir, unit, pad, bottomNote, topNote);
+				display->displayPopup(popupBuf);
+			}
 		}
 	}
 

@@ -137,7 +137,23 @@ SoundEditor::SoundEditor() {
 }
 
 bool SoundEditor::editingKit() {
-	return getCurrentOutputType() == OutputType::KIT;
+	return getCurrentClip() != nullptr && getCurrentOutputType() == OutputType::KIT;
+}
+
+bool SoundEditor::shouldEditKitAffectEntire() {
+	// The song's menu opens with no current clip, e.g. once the clip last entered is deleted, and with no clip there's
+	// no kit
+	if (getCurrentClip() == nullptr) {
+		return false;
+	}
+	if (getCurrentOutputType() != OutputType::KIT) {
+		return false;
+	}
+	return getCurrentInstrumentClip()->affectEntire;
+}
+
+bool SoundEditor::wouldEditKitAffectEntire() {
+	return isUIOpen(this) ? editingKitAffectEntire() : shouldEditKitAffectEntire();
 }
 
 bool SoundEditor::editingKitRow() {
@@ -938,8 +954,7 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool 
 		}
 
 		// For Kit Instrument Clip with Affect Entire Enabled
-		else if (setupKitGlobalFXMenu && (getCurrentOutputType() == OutputType::KIT)
-		         && (getCurrentInstrumentClip()->affectEntire)) {
+		else if (wouldEditKitAffectEntire() && !(isUIModeActive(UI_MODE_AUDITIONING) && !Buttons::isShiftButtonPressed())) {
 			if (x == 11 && y == 5 && handleClipName()) {
 				return ActionResult::DEALT_WITH;
 			}
@@ -1039,7 +1054,10 @@ doSetup:
 					}
 					int32_t thingIndex = x & 1;
 
-					bool setupSuccess = setup(getCurrentClip(), item, thingIndex);
+					const KitTarget kitTarget = (isUIModeActive(UI_MODE_AUDITIONING) && !Buttons::isShiftButtonPressed())
+					                                ? KitTarget::DRUM
+					                                : KitTarget::FROM_AFFECT_ENTIRE;
+					bool setupSuccess = setup(getCurrentClip(), item, thingIndex, kitTarget);
 
 					if (!setupSuccess) {
 						return ActionResult::DEALT_WITH;
@@ -1349,7 +1367,21 @@ void SoundEditor::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
 	}
 }
 
-bool SoundEditor::setup(Clip* clip, const MenuItem* item, int32_t sourceIndex) {
+bool SoundEditor::setup(Clip* clip, const MenuItem* item, int32_t sourceIndex, KitTarget kitTarget) {
+
+	// What a kit's menu edits. The root menu chosen below and what it edits both come from this
+	bool newKitGlobalFXMenu;
+	switch (kitTarget) {
+	case KitTarget::KIT:
+		newKitGlobalFXMenu = true;
+		break;
+	case KitTarget::DRUM:
+		newKitGlobalFXMenu = false;
+		break;
+	default:
+		newKitGlobalFXMenu = wouldEditKitAffectEntire();
+		break;
+	}
 
 	Sound* newSound = nullptr;
 	ParamManagerForTimeline* newParamManager = nullptr;
@@ -1381,7 +1413,7 @@ bool SoundEditor::setup(Clip* clip, const MenuItem* item, int32_t sourceIndex) {
 				Drum* selectedDrum = ((Kit*)clip->output)->selectedDrum;
 
 				// If Affect Entire is selected
-				if (setupKitGlobalFXMenu && ((InstrumentClip*)clip)->affectEntire) {
+				if (newKitGlobalFXMenu) {
 					newModControllable = (ModControllableAudio*)(Instrument*)clip->output->toModControllable();
 					newParamManager = &(((InstrumentClip*)clip)->paramManager);
 				}
@@ -1464,7 +1496,7 @@ doMIDIOrCV:
 					goto doMIDIOrCV;
 				}
 
-				else if ((getCurrentOutputType() == OutputType::KIT) && (getCurrentInstrumentClip()->affectEntire)) {
+				else if ((getCurrentOutputType() == OutputType::KIT) && newKitGlobalFXMenu) {
 					newItem = &soundEditorRootMenuKitGlobalFX;
 				}
 
@@ -1502,14 +1534,17 @@ doMIDIOrCV:
 	// depth", it needs this. If permission is refused, restore it so the still-open menu doesn't read another output's
 	// ParamManager.
 	ParamManagerForTimeline* const previousParamManager = currentParamManager;
+	const bool previousKitGlobalFXMenu = setupKitGlobalFXMenu;
 	currentParamManager = newParamManager;
 	view.setSoundEditorParamManager(currentParamManager);
+	setupKitGlobalFXMenu = newKitGlobalFXMenu;
 
 	MenuPermission result = newItem->checkPermissionToBeginSession(newModControllable, sourceIndex, &newRange);
 
 	if (result == MenuPermission::NO) {
 		currentParamManager = previousParamManager;
 		view.setSoundEditorParamManager(currentParamManager);
+		setupKitGlobalFXMenu = previousKitGlobalFXMenu;
 		display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_PARAMETER_NOT_APPLICABLE));
 		return false;
 	}

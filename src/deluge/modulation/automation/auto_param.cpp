@@ -980,8 +980,10 @@ void AutoParam::setValueForRegion(uint32_t pos, uint32_t length, int32_t value,
 		action->recordParamChangeIfNotAlreadySnapshotted(modelStack);
 	}
 
-	// First, special case if our region covers the whole NoteRow / Clip / TimelineCounter
-	if (length == effectiveLength) {
+	// First, special case if our region covers the whole NoteRow / Clip / TimelineCounter. A longer region covers it
+	// too: a note's region runs round its row's loop, which can be longer than the clip's, and homogenizeRegion()
+	// would wrap it onto itself.
+	if (length >= static_cast<uint32_t>(effectiveLength)) {
 		if (isAutomated()) {
 			deleteAutomation(action, modelStack);
 		}
@@ -2049,7 +2051,35 @@ void AutoParam::shiftParamVolumeByDB(float offset) {
 }
 
 void AutoParam::shiftHorizontally(int32_t amount, int32_t effectiveLength) {
-	nodes.shiftHorizontal(amount, effectiveLength);
+	int32_t num_within = nodes.search(effectiveLength, GREATER_OR_EQUAL);
+	if (num_within == nodes.getNumElements()) {
+		nodes.shiftHorizontal(amount, effectiveLength);
+		return;
+	}
+
+	// The song's automation runs on past the arrangement, so it can have nodes at or past the length shifted over,
+	// e.g. where a region entered on the arrangement's last step ends. Those stay put, and only the nodes within the
+	// length shift round it, as a clip's do (OrderedResizeableArrayWith32bitKey::shiftHorizontal()).
+	amount %= effectiveLength;
+	if (amount < 0) {
+		amount += effectiveLength;
+	}
+	if (amount == 0 || num_within == 0) {
+		return;
+	}
+	int32_t first_wrapping = nodes.search(effectiveLength - amount, GREATER_OR_EQUAL, 0, num_within);
+	for (int32_t i = 0; i < num_within; i++) {
+		nodes.getElement(i)->pos += (i < first_wrapping) ? amount : amount - effectiveLength;
+	}
+	// The nodes that wrapped round now go first: rotate them to the front, reversing each run and then both.
+	auto reverse = [&](int32_t from, int32_t to) {
+		for (; from < to; from++, to--) {
+			std::swap(*nodes.getElement(from), *nodes.getElement(to));
+		}
+	};
+	reverse(0, first_wrapping - 1);
+	reverse(first_wrapping, num_within - 1);
+	reverse(0, num_within - 1);
 }
 
 void AutoParam::swapState(AutoParamState* state, ModelStackWithAutoParam const* modelStack) {
@@ -2096,8 +2126,12 @@ void AutoParam::paste(int32_t startPos, int32_t endPos, float scaleFactor, Model
 	// put there
 	if (!overwrittingEntireRegion) {
 		// The copied parameter automation always has a node at t=0, if that doesn't match the existing content we need
-		// to insert a node right before it to preserve the automation before the paste.
-		if (startValue != copiedParamAutomation->nodes[0].value) {
+		// to insert a node right before it to preserve the automation before the paste. Before a clip's start is its
+		// loop's end. The song's automation doesn't loop round: its length (Song::getLoopLength()) is the largest
+		// position, so nothing comes before its start, and a node wrapped round to its end would sit past the longest
+		// arrangement, where inserting time takes it past the largest position.
+		bool song_start = startPos == 0 && modelStack->getTimelineCounterAllowNull() == modelStack->song;
+		if (!song_start && startValue != copiedParamAutomation->nodes[0].value) {
 			int32_t ticksBeforeStart = 1;
 			int32_t resetPos = (ticksBeforeStart > startPos) ? (effectiveLength + startPos) - ticksBeforeStart
 			                                                 : (startPos - ticksBeforeStart);

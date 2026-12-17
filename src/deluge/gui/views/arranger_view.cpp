@@ -2726,6 +2726,19 @@ ActionResult ArrangerView::horizontalEncoderAction(int32_t offset) {
 					int32_t i = thisOutput->clipInstances.search(currentSong->xScroll[NAVIGATION_ARRANGEMENT],
 					                                             GREATER_OR_EQUAL);
 
+					// Inserting time moves the instances right, the last first, so that each stays before the next.
+					// An undo moves them back one at a time in the opposite order, and a redo in this order again,
+					// each finding its instance by its position (ConsequenceClipInstanceChange::revert()), which
+					// needs them in order throughout.
+					if (offset >= 0) {
+						for (int32_t j = thisOutput->clipInstances.getNumElements() - 1; j >= i; j--) {
+							ClipInstance* instance = thisOutput->clipInstances.getElement(j);
+							instance->change(action, thisOutput, instance->pos + scrollAmount, instance->length,
+							                 instance->clip);
+						}
+						continue;
+					}
+
 					bool movedOneYet = false;
 
 					// And move the successive ones.

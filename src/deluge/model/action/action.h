@@ -122,6 +122,8 @@ public:
 	// bool inKeyboardView;
 
 	UI* view;
+	// Whether view was the arranger's automation view, which edits the song's parameters, not a clip's
+	bool viewIsArrangersAutomation = false;
 
 	Clip* currentClip; // Watch out - this might get set to NULL
 

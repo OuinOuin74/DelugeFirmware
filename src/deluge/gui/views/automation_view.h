@@ -71,6 +71,9 @@ public:
 	void renderDisplay(int32_t knobPosLeft = kNoSelection, int32_t knobPosRight = kNoSelection,
 	                   bool modEncoderAction = false);
 	void displayAutomation(bool padSelected = false, bool updateDisplay = true);
+	// Shows the value the editor's selection has: in pad selection mode, the selected pad's or the two selected pads',
+	// and otherwise the parameter's (displayAutomation())
+	void displaySelectedAutomation(bool updateDisplay = true);
 
 	void renderOLED(uint8_t image[][OLED_MAIN_WIDTH_PIXELS]) { InstrumentClipMinder::renderOLED(image); }
 
@@ -133,6 +136,12 @@ public:
 	// public so instrument clip view can access it
 	void initParameterSelection(bool updateDisplay = true);
 	bool onArrangerView;
+	// The clip whose parameters the view edits, or none in the arranger's, which edits the song's
+	Clip* getEditedClip();
+	// The edited clip's output, or none with no clip
+	static Output* getEditedOutput(Clip* clip);
+	// The edited output's kind, or NONE with no output, for the song's parameters
+	static OutputType getEditedOutputType(Output* output);
 	bool noteRowFlashOn;
 
 	// public so uiTimerManager can access it
@@ -353,6 +362,10 @@ private:
 	void renderAutomationDisplayForMultiPadPress(ModelStackWithAutoParam* modelStackWithParam, Clip* clip,
 	                                             int32_t effectiveLength, int32_t xScroll, int32_t xZoom,
 	                                             int32_t xDisplay = kNoSelection, bool modEncoderAction = false);
+	void updatePadSelectionAfterHorizontalTurn(ModelStackWithAutoParam* modelStackWithParam, int32_t effectiveLength,
+	                                           int32_t rightPadWasSelectedX, bool stepsMoved);
+	void updatePadSelectionAfterShift(ModelStackWithAutoParam* modelStackWithParam, Clip* clip, int32_t effectiveLength,
+	                                  int32_t rightPadWasSelectedX);
 
 	int32_t calculateAutomationKnobPosForModEncoderTurn(ModelStackWithAutoParam* modelStackWithParam, int32_t knobPos,
 	                                                    int32_t offset);
