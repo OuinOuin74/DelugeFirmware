@@ -130,7 +130,8 @@ void MidiFollow::rebuildCCLookupTables() {
 	}
 	for (int32_t xDisplay = 0; xDisplay < kDisplayWidth; xDisplay++) {
 		for (int32_t yDisplay = 0; yDisplay < kDisplayHeight; yDisplay++) {
-			if (paramToCC[xDisplay][yDisplay] != MIDI_CC_NONE) {
+			int32_t cc = paramToCC[xDisplay][yDisplay];
+			if (cc >= 0 && cc <= kMaxMIDIValue) {
 				mappedCells[numMappedCells++] = static_cast<uint8_t>((xDisplay << 3) | yDisplay);
 			}
 		}
@@ -687,7 +688,9 @@ void MidiFollow::sendCCForMidiFollowFeedback(int32_t channel, int32_t ccNumber, 
 
 		midiEngine.sendCC(this, channel, ccNumber, knobPos + kKnobPosOffset, midiOutputFilter);
 
-		timeLastCCSent[ccNumber] = AudioEngine::audioSampleTimer;
+		if (ccNumber >= 0 && ccNumber <= kMaxMIDIValue) {
+			timeLastCCSent[ccNumber] = AudioEngine::audioSampleTimer;
+		}
 	}
 }
 
@@ -898,7 +901,8 @@ void MidiFollow::readDefaultMappingsFromFile() {
 				                       params::UNPATCHED_START + unpatchedGlobalParamShortcuts[xDisplay][yDisplay])))) {
 					// tag name matches the param shortcut, so we can load the cc mapping for that param
 					// into the paramToCC grid shortcut array which holds the cc value for each param
-					paramToCC[xDisplay][yDisplay] = storageManager.readTagOrAttributeValueInt();
+					int32_t cc = storageManager.readTagOrAttributeValueInt();
+					paramToCC[xDisplay][yDisplay] = (cc >= 0 && cc <= kMaxMIDIValue) ? cc : MIDI_CC_NONE;
 					// now that we've handled this tag, we need to break out of these for loops
 					// as you can only read from a tag once (otherwise next read will result in a crash "BBBB")
 					foundParam = true;

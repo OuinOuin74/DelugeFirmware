@@ -139,8 +139,8 @@ bool LearnedMIDI::equalsChannelAllowMPE(MIDIDevice* newDevice, int32_t newChanne
 	if (!equalsDevice(newDevice)) {
 		return false;
 	}
-	if (!device) {
-		return false; // Could we actually be set to MPE but have no device? Maybe if loaded from weird song file?
+	if (!newDevice) {
+		return false;
 	}
 	int32_t newCorZ = newDevice->ports[MIDI_DIRECTION_INPUT_TO_DELUGE].channelToZone(newChannel);
 

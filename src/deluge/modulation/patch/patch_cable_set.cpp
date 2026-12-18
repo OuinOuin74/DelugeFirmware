@@ -1077,7 +1077,8 @@ void PatchCableSet::remotelySwapParamState(AutoParamState* state, ModelStackWith
 	ParamDescriptor destinationParamDescriptor;
 	dissectParamId(modelStack->paramId, &destinationParamDescriptor, &s);
 
-	int32_t c = getPatchCableIndex(s, destinationParamDescriptor);
+	bool shouldCreate = (state->value != 0 || state->nodes.getNumElements() > 0);
+	int32_t c = getPatchCableIndex(s, destinationParamDescriptor, modelStack, shouldCreate);
 	if (c == 255) {
 		return;
 	}

@@ -120,6 +120,7 @@ void HIDSysex::sendOLEDData(MIDIDevice* device, bool rle) {
 		}
 		if (packed < 0) {
 			display->popupTextTemporary("error: fail");
+			return;
 		}
 		//		reply[6 + packed] = 0xf7; // end of transmission
 		reply[9 + packed] = 0xf7;              // end of transmission

@@ -18,7 +18,9 @@
 #include "model/consequence/consequence_note_array_change.h"
 #include "definitions_cxx.hpp"
 #include "model/clip/instrument_clip.h"
+#include "model/model_stack.h"
 #include "model/note/note_row.h"
+#include "model/output.h"
 
 ConsequenceNoteArrayChange::ConsequenceNoteArrayChange(InstrumentClip* newClip, int32_t newNoteRowId,
                                                        NoteVector* newNoteVector, bool stealData) {
@@ -41,7 +43,16 @@ Error ConsequenceNoteArrayChange::revert(TimeType time, ModelStack* modelStack) 
 
 	NoteRow* noteRow = clip->getNoteRowFromId(noteRowId);
 	if (!noteRow) {
-		return Error::BUG;
+		if (backedUpNoteVector.getNumElements() > 0 && clip->output && clip->output->type != OutputType::KIT) {
+			ModelStackWithTimelineCounter* modelStackWithTimelineCounter = modelStack->addTimelineCounter(clip);
+			noteRow = clip->getOrCreateNoteRowForYNote(noteRowId, modelStackWithTimelineCounter)->getNoteRowAllowNull();
+			if (!noteRow) {
+				return Error::INSUFFICIENT_RAM;
+			}
+		}
+		else {
+			return Error::BUG;
+		}
 	}
 
 	noteRow->notes.swapStateWith(&backedUpNoteVector);

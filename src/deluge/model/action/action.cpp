@@ -338,7 +338,9 @@ traverseClips:
 
 			if (!clip || thisClip == clip) {
 				clipStates[i].yScrollSessionView[AFTER] = ((InstrumentClip*)thisClip)->yScroll;
-				break;
+				if (clip) {
+					return;
+				}
 			}
 		}
 

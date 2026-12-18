@@ -81,7 +81,7 @@ void usbSendCompleteAsHost(int32_t ip) {
 	connectedDevice->numBytesSendingNow = 0; // We just do this instead from caller on A1 (see comment above)
 
 	// check if there was more to send on the same device, then resume sending
-	bool has_more = connectedDevice->consumeSendData();
+	bool has_more = connectedDevice->device[0] && connectedDevice->consumeSendData();
 	if (has_more) {
 		// TODO: do some cooperative scheduling here. so if there is a flood of data
 		// on connected device 1 and we just want to send a few notes on device 2,
@@ -277,11 +277,10 @@ void flushUSBMIDIToHostedDevice(int32_t ip, int32_t d, bool resume) {
 			change_destination_of_send_pipe(&g_usb_midi_send_utr[USB_CFG_USE_USBIP], pipeNumber,
 			                                g_usb_hmidi_tmp_ep_tbl[USB_CFG_USE_USBIP][d], connectedDevice->sq);
 		}
-
-		connectedDevice->sq = !connectedDevice->sq;
-
-		g_p_usb_pipe[pipeNumber] = &g_usb_midi_send_utr[USB_CFG_USE_USBIP];
 	}
+
+	connectedDevice->sq = !connectedDevice->sq;
+	g_p_usb_pipe[pipeNumber] = &g_usb_midi_send_utr[USB_CFG_USE_USBIP];
 
 	usb_send_start_rohan(&g_usb_midi_send_utr[USB_CFG_USE_USBIP], pipeNumber, connectedDevice->dataSendingNow,
 	                     connectedDevice->numBytesSendingNow);
@@ -519,7 +518,7 @@ void MidiEngine::sendMidi(MIDISource source, uint8_t statusType, uint8_t channel
 	}
 
 	// Send loopback (other than clock/sysex) to delly
-	if (currentSong->midiLoopback && statusType != 0x0F
+	if (currentSong && currentSong->midiLoopback && statusType != 0x0F
 	    && MIDIDeviceManager::loopbackMidi.wantsToOutputMIDIOnChannel(channel, filter)) {
 		midiMessageReceived(&MIDIDeviceManager::loopbackMidi, statusType, channel, data1, data2, 0);
 	}
@@ -777,7 +776,7 @@ void MidiEngine::midiSysexReceived(MIDIDevice* device, uint8_t* data, int32_t le
 		return;
 	}
 	unsigned payloadOffset = 2;
-	if (data[1] == SysEx::DELUGE_SYSEX_ID_BYTE0 && data[2] == SysEx::DELUGE_SYSEX_ID_BYTE1
+	if (len >= 6 && data[1] == SysEx::DELUGE_SYSEX_ID_BYTE0 && data[2] == SysEx::DELUGE_SYSEX_ID_BYTE1
 	    && data[3] == SysEx::DELUGE_SYSEX_ID_BYTE2 && data[4] == SysEx::DELUGE_SYSEX_ID_BYTE3) {
 		payloadOffset = 5;
 		developerSysexCodeReceived = false;
@@ -787,7 +786,10 @@ void MidiEngine::midiSysexReceived(MIDIDevice* device, uint8_t* data, int32_t le
 			return;
 		developerSysexCodeReceived = true;
 	}
-	// The payload includes the msgID and the ending 0F0
+	// The payload includes the msgID and the ending 0xF7
+	if ((int32_t)payloadOffset >= len) {
+		return;
+	}
 	unsigned payloadLength = len - payloadOffset;
 	uint8_t* payloadStart = data + payloadOffset;
 	switch (data[payloadOffset]) {

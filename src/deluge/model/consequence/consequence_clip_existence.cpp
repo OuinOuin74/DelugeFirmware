@@ -41,6 +41,10 @@ ConsequenceClipExistence::ConsequenceClipExistence(Clip* newClip, ClipArray* new
 
 void ConsequenceClipExistence::prepareForDestruction(int32_t whichQueueActionIn, Song* song) {
 	if (whichQueueActionIn != util::to_underlying(type)) {
+		// Safety guard: never destroy a Clip that is still live in its ClipArray (e.g., after a partial revert error)
+		if (clipArray->getIndexForClip(clip) != -1) {
+			return;
+		}
 		song->deleteBackedUpParamManagersForClip(clip);
 
 #if ALPHA_OR_BETA_VERSION
@@ -84,7 +88,8 @@ Error ConsequenceClipExistence::revert(TimeType time, ModelStack* modelStack) {
 		clip->activeIfNoSolo = false;   // So we can toggle it back on, below
 		clip->armState = ArmState::OFF; // In case was left on before
 
-		if (shouldBeActiveWhileExistent && !(playbackHandler.playbackState && currentPlaybackMode == &arrangement)) {
+		if (shouldBeActiveWhileExistent && clipArray == &modelStackWithTimelineCounter->song->sessionClips
+		    && !(playbackHandler.playbackState && currentPlaybackMode == &arrangement)) {
 			session.toggleClipStatus(clip, &clipIndex, true, 0);
 			if (!clip->activeIfNoSolo) {
 				D_PRINTLN("still not active!");
@@ -109,8 +114,8 @@ Error ConsequenceClipExistence::revert(TimeType time, ModelStack* modelStack) {
 		clip->stopAllNotesPlaying(
 		    modelStackWithTimelineCounter->song); // Stops any MIDI-controlled auditioning / stuck notes
 
-		shouldBeActiveWhileExistent = session.deletingClipWhichCouldBeAbandonedOverdub(
-		    clip); // But should we really be calling this without checking the Clip is a session one?
+		shouldBeActiveWhileExistent = (clipArray == &modelStackWithTimelineCounter->song->sessionClips)
+		                              && session.deletingClipWhichCouldBeAbandonedOverdub(clip);
 
 		clip->abortRecording();
 		clip->armState = ArmState::OFF; // Not 100% sure if necessary... probably.

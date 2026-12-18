@@ -363,14 +363,21 @@ void InstrumentClip::repeatOrChopToExactLength(ModelStackWithTimelineCounter* mo
 
 // This only gets called when undoing a "multiply Clip".
 void InstrumentClip::halveNoteRowsWithIndependentLength(ModelStackWithTimelineCounter* modelStack) {
+	int32_t halvedClipLength = loopLength >> 1;
 	for (int32_t i = 0; i < noteRows.getNumElements(); i++) {
 		NoteRow* noteRow = noteRows.getElement(i);
 
 		ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addNoteRow(getNoteRowId(noteRow, i), noteRow);
 
 		if (noteRow->loopLengthIfIndependent) {
-			noteRow->setLength(modelStackWithNoteRow, noteRow->loopLengthIfIndependent >> 1, NULL,
+			int32_t halvedLength = noteRow->loopLengthIfIndependent >> 1;
+			noteRow->setLength(modelStackWithNoteRow, halvedLength, NULL,
 			                   modelStackWithNoteRow->getLastProcessedPos(), true);
+			// If this row was originally 2x clip length, halvedLength matches the still-doubled loopLength,
+			// so setLength() cleared loopLengthIfIndependent to 0; keep it independent relative to halvedClipLength.
+			if (halvedLength != halvedClipLength) {
+				noteRow->loopLengthIfIndependent = halvedLength;
+			}
 		}
 	}
 }

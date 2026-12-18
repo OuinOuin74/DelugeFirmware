@@ -346,7 +346,12 @@ void AudioRecorder::process() {
 		// If recording has finished...
 		if (recorder->status >= RECORDER_STATUS_COMPLETE || recorder->hadCardError) {
 
-			if (recorder->status == RECORDER_STATUS_ABORTED || recorder->hadCardError) {}
+			if (recorder->status == RECORDER_STATUS_ABORTED || recorder->hadCardError) {
+				if (recorder->hadCardError && recorder->status != RECORDER_STATUS_ABORTED) {
+					recorder->abort();
+					recorder->cardRoutine();
+				}
+			}
 
 			else {
 				// We want to attach that Sample to a Source right away...

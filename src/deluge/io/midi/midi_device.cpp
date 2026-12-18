@@ -21,6 +21,7 @@
 #include "gui/ui/sound_editor.h"
 #include "io/debug/log.h"
 #include "io/midi/midi_engine.h"
+#include "io/midi/sysex.h"
 #include "model/model_stack.h"
 #include "model/song/song.h"
 #include "storage/storage_manager.h"
@@ -372,7 +373,7 @@ void MIDIDeviceUSB::sendMessage(uint8_t statusType, uint8_t channel, uint8_t dat
 
 	int32_t ip = 0;
 
-	uint32_t fullMessage = setupUSBMessage(statusType, channel, data1, data2);
+	uint32_t fullMessage = setupUSBMessage(statusType, channel, data1, data2) | (portNumber << 4);
 
 	for (int32_t d = 0; d < MAX_NUM_USB_MIDI_DEVICES; d++) {
 		if (connectionFlags & (1 << d)) {
@@ -429,12 +430,13 @@ void MIDIDeviceUSB::sendSysex(uint8_t* data, int32_t len) {
 
 	// While we are standardizing on using the 4 byte Synthstrom Deluge in our messages, it is possible that client
 	// programs have not been updated yet, so if we get a SysEx request with 0x7D as the ID, we respond in-kind. This
-	// involves skipping the the first 5 bytes and sending 0xF0, 0x7D instead. Since the USB driver batches things in 3
-	// byte groups, we must include the first byte after the address in that first group.
-	if (developerSysexCodeReceived && (data[1] != 0x7D)) {
-		// Since the message ends with 0xF7, we can assume that data[5] does exist.
-		// fake 0xF0, 0x7D, data[5] for first send
-		uint32_t packed = ((uint32_t)data[5] << 24) | 0x007DF004 | (portNumber << 4);
+	// involves skipping the first 5 bytes and sending 0xF0, 0x7D instead (only for Deluge SysEx messages).
+	bool isDelugeSysex = (data[1] == SysEx::DELUGE_SYSEX_ID_BYTE0 && data[2] == SysEx::DELUGE_SYSEX_ID_BYTE1
+	                      && data[3] == SysEx::DELUGE_SYSEX_ID_BYTE2 && data[4] == SysEx::DELUGE_SYSEX_ID_BYTE3);
+	if (developerSysexCodeReceived && isDelugeSysex) {
+		// Since len >= 6 and data[len - 1] == 0xF7, if len == 6 then data[5] is 0xF7 (end of 3-byte packet: CIN 0x07).
+		uint32_t cin = (len == 6) ? 0x07u : 0x04u;
+		uint32_t packed = ((uint32_t)data[5] << 24) | 0x007DF000u | cin | (portNumber << 4);
 		connectedDevice->bufferMessage(packed);
 		pos = 6;
 	}
@@ -521,12 +523,14 @@ void MIDIDeviceUSBHosted::callHook(Hook hook) {
 
 void MIDIDeviceUSBUpstream::writeReferenceAttributesToFile() {
 	// Same line. Usually the user wouldn't have default velocity sensitivity set for their computer.
-	storageManager.writeAttribute("port", portNumber ? "upstreamUSB2" : "upstreamUSB", false);
+	char const* portName = (portNumber == 0) ? "upstreamUSB" : ((portNumber == 1) ? "upstreamUSB2" : "upstreamUSB3");
+	storageManager.writeAttribute("port", portName, false);
 }
 
 void MIDIDeviceUSBUpstream::writeToFlash(uint8_t* memory) {
 	D_PRINTLN("writing to flash port  %d  into ", portNumber);
-	*(uint16_t*)memory = portNumber ? VENDOR_ID_UPSTREAM_USB2 : VENDOR_ID_UPSTREAM_USB;
+	*(uint16_t*)memory =
+	    (portNumber == 0) ? VENDOR_ID_UPSTREAM_USB : ((portNumber == 1) ? VENDOR_ID_UPSTREAM_USB2 : VENDOR_ID_UPSTREAM_USB3);
 }
 
 char const* MIDIDeviceUSBUpstream::getDisplayName() {

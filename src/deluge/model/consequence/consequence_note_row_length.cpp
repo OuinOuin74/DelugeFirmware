@@ -22,14 +22,21 @@
 #include "model/song/song.h"
 
 ConsequenceNoteRowLength::ConsequenceNoteRowLength(int32_t newNoteRowId, int32_t newLength) {
+	type = Consequence::NOTE_ROW_LENGTH;
 	noteRowId = newNoteRowId;
 	backedUpLength = newLength;
 }
 
 Error ConsequenceNoteRowLength::revert(TimeType time, ModelStack* modelStack) {
-	ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addTimelineCounter(modelStack->song->getCurrentClip())
-	                                                   ->addNoteRowId(noteRowId)
-	                                                   ->automaticallyAddNoteRowFromId();
+	Clip* currentClip = modelStack->song->getCurrentClip();
+	if (!currentClip) {
+		return Error::BUG;
+	}
+	ModelStackWithNoteRow* modelStackWithNoteRow =
+	    modelStack->addTimelineCounter(currentClip)->addNoteRowId(noteRowId)->automaticallyAddNoteRowFromId();
+	if (!modelStackWithNoteRow->getNoteRowAllowNull()) {
+		return Error::BUG;
+	}
 	performChange(modelStackWithNoteRow, NULL, modelStackWithNoteRow->getLastProcessedPos(),
 	              modelStackWithNoteRow->getNoteRow()->hasIndependentPlayPos());
 	return Error::NONE;

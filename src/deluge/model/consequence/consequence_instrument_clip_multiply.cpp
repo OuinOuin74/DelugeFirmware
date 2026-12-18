@@ -27,10 +27,10 @@ ConsequenceInstrumentClipMultiply::ConsequenceInstrumentClipMultiply() {
 Error ConsequenceInstrumentClipMultiply::revert(TimeType time, ModelStack* modelStack) {
 	InstrumentClip* clip = (InstrumentClip*)modelStack->song->getCurrentClip();
 	if (time == BEFORE) {
-		modelStack->song->setClipLength(clip, clip->loopLength >> 1, NULL);
-
-		// Deal with any NoteRows with independent length.
+		// Deal with any NoteRows with independent length before halving clip->loopLength,
+		// so rows whose doubled length equals the halved clip length are not reset to 0 by lengthChanged().
 		clip->halveNoteRowsWithIndependentLength(modelStack->addTimelineCounter(clip));
+		modelStack->song->setClipLength(clip, clip->loopLength >> 1, NULL);
 	}
 	else {
 		modelStack->song->doubleClipLength(clip);

@@ -35,6 +35,9 @@ bool MIDIDeviceLumiKeys::matchesVendorProduct(uint16_t vendorId, uint16_t produc
 }
 
 void MIDIDeviceLumiKeys::hookOnConnected() {
+	if (!currentSong) {
+		return;
+	}
 	uint8_t upperZoneLastChannel = this->ports[MIDI_DIRECTION_INPUT_TO_DELUGE].mpeUpperZoneLastMemberChannel;
 	uint8_t lowerZoneLastChannel = this->ports[MIDI_DIRECTION_INPUT_TO_DELUGE].mpeLowerZoneLastMemberChannel;
 
@@ -74,10 +77,16 @@ void MIDIDeviceLumiKeys::hookOnWriteHostedDeviceToFile() {
 }
 
 void MIDIDeviceLumiKeys::hookOnChangeRootNote() {
+	if (!currentSong) {
+		return;
+	}
 	setRootNote(currentSong->rootNote % kOctaveSize);
 }
 
 void MIDIDeviceLumiKeys::hookOnChangeScale() {
+	if (!currentSong) {
+		return;
+	}
 	Scale scale = determineScaleAndRootNoteOffsetFromNotes(currentSong->modeNotes, currentSong->numModeNotes);
 	setScale(scale);
 }

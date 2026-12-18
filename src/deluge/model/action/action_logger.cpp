@@ -361,11 +361,17 @@ bool ActionLogger::revert(TimeType time, bool updateVisually, bool doNavigation)
 
 		firstAction[time] = firstAction[time]->nextAction;
 
-		revertAction(toRevert, updateVisually, doNavigation, time);
+		if (revertAction(toRevert, updateVisually, doNavigation, time)) {
+			toRevert->nextAction = firstAction[1 - time];
+			firstAction[1 - time] = toRevert;
+			return true;
+		}
 
-		toRevert->nextAction = firstAction[1 - time];
-		firstAction[1 - time] = toRevert;
-		return true;
+		// revertAction() already called deleteAllLogs() on error; destroy toRevert safely
+		toRevert->prepareForDestruction(time, currentSong);
+		toRevert->~Action();
+		delugeDealloc(toRevert);
+		return false;
 	}
 
 	return false;
@@ -393,7 +399,7 @@ enum class Animation {
 
 // doNavigation and updateVisually are only false when doing one of those undo-Clip-resize things as part of another
 // Clip resize
-void ActionLogger::revertAction(Action* action, bool updateVisually, bool doNavigation, TimeType time) {
+bool ActionLogger::revertAction(Action* action, bool updateVisually, bool doNavigation, TimeType time) {
 
 	currentSong->deletePendingOverdubs();
 
@@ -856,7 +862,9 @@ currentClipSwitchedOver:
 		display->displayError(error);
 
 		deleteAllLogs();
+		return false;
 	}
+	return true;
 }
 
 void ActionLogger::closeAction(ActionType actionType) {

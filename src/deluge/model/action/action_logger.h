@@ -60,7 +60,7 @@ public:
 	Action* firstAction[2];
 
 private:
-	void revertAction(Action* action, bool updateVisually, bool doNavigation, TimeType time);
+	bool revertAction(Action* action, bool updateVisually, bool doNavigation, TimeType time);
 	void deleteLastActionIfEmpty();
 	void deleteLastAction();
 };

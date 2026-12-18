@@ -240,8 +240,8 @@ extern "C" void hostedDeviceConfigured(int32_t ip, int32_t midiDeviceNum) {
 	}
 
 	connectedDevice->sq = 0;
-	connectedDevice->canHaveMIDISent = (bool)strcmp(device->name.get(), "Synthstrom MIDI Foot Controller");
-	connectedDevice->canHaveMIDISent = (bool)strcmp(device->name.get(), "LUMI Keys BLOCK");
+	connectedDevice->canHaveMIDISent = (strcmp(device->name.get(), "Synthstrom MIDI Foot Controller") != 0)
+	                                   && (strcmp(device->name.get(), "LUMI Keys BLOCK") != 0);
 
 	device->connectedNow(midiDeviceNum);
 	recountSmallestMPEZones(); // Must be called after setting device->connectionFlags
@@ -268,6 +268,10 @@ extern "C" void hostedDeviceDetached(int32_t ip, int32_t midiDeviceNum) {
 		FREEZE_WITH_ERROR("E367");
 	}
 #endif
+
+	if (midiDeviceNum < 0 || midiDeviceNum >= MAX_NUM_USB_MIDI_DEVICES) {
+		return;
+	}
 
 	uartPrint("detached MIDI device: ");
 	uartPrintNumber(midiDeviceNum);
@@ -579,8 +583,8 @@ void readAHostedDeviceFromFile() {
 	MIDIDeviceUSBHosted* device = NULL;
 
 	String name;
-	uint16_t vendorId;
-	uint16_t productId;
+	uint16_t vendorId = 0;
+	uint16_t productId = 0;
 
 	char const* tagName;
 	while (*(tagName = storageManager.readNextTagOrAttributeName())) {
@@ -626,6 +630,18 @@ checkDevice:
 
 			if (device) {
 				device->defaultVelocityToLevel = storageManager.readTagOrAttributeValueInt();
+			}
+		}
+		else if (!strcmp(tagName, "sendClock")) {
+			if (!device) {
+				if (!name.isEmpty() || vendorId) {
+					device = getOrCreateHostedMIDIDeviceFromDetails(&name, vendorId,
+					                                                productId); // Will return NULL if error.
+				}
+			}
+
+			if (device) {
+				device->sendClock = storageManager.readTagOrAttributeValueInt();
 			}
 		}
 

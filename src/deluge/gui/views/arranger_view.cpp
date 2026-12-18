@@ -2092,6 +2092,10 @@ itsInvalid:
 			pressedClipInstanceOutput->pickAnActiveClipIfPossible(modelStack, true);
 
 			view.setActiveModControllableTimelineCounter(clip);
+
+			// Changing an AudioClip's Output is not tracked by ConsequenceClipInstanceExistence;
+			// clear undo history so Undo cannot leave clip->output pointing to the wrong AudioOutput.
+			actionLogger.deleteAllLogs();
 		}
 
 		pressedClipInstanceOutput = newOutputToDragInto;
@@ -2719,13 +2723,15 @@ ActionResult ArrangerView::horizontalEncoderAction(int32_t offset) {
 					        ->addParamCollection(unpatchedParams, unpatchedParamsSummary);
 
 					if (offset >= 0) {
-						void* consMemory =
-						    GeneralMemoryAllocator::get().allocLowSpeed(sizeof(ConsequenceArrangerParamsTimeInserted));
-						if (consMemory) {
-							ConsequenceArrangerParamsTimeInserted* consequence = new (consMemory)
-							    ConsequenceArrangerParamsTimeInserted(currentSong->xScroll[NAVIGATION_ARRANGEMENT],
-							                                          scrollAmount);
-							action->addConsequence(consequence);
+						if (action) {
+							void* consMemory = GeneralMemoryAllocator::get().allocLowSpeed(
+							    sizeof(ConsequenceArrangerParamsTimeInserted));
+							if (consMemory) {
+								ConsequenceArrangerParamsTimeInserted* consequence = new (consMemory)
+								    ConsequenceArrangerParamsTimeInserted(currentSong->xScroll[NAVIGATION_ARRANGEMENT],
+								                                          scrollAmount);
+								action->addConsequence(consequence);
+							}
 						}
 						unpatchedParams->insertTime(modelStackWithUnpatchedParams,
 						                            currentSong->xScroll[NAVIGATION_ARRANGEMENT], scrollAmount);

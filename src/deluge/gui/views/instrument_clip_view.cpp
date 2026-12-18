@@ -5873,8 +5873,14 @@ void InstrumentClipView::editNoteRowLength(ModelStackWithNoteRow* modelStack, in
 	if (prevAction && prevAction->openForAdditions && prevAction->type == ActionType::NOTEROW_LENGTH_EDIT
 	    && prevAction->currentClip == clip) {
 
-		ConsequenceNoteRowLength* prevCons = (ConsequenceNoteRowLength*)prevAction->firstConsequence;
-		if (prevCons->noteRowId != modelStack->noteRowId) {
+		ConsequenceNoteRowLength* prevCons = nullptr;
+		for (Consequence* cons = prevAction->firstConsequence; cons; cons = cons->next) {
+			if (cons->type == Consequence::NOTE_ROW_LENGTH) {
+				prevCons = static_cast<ConsequenceNoteRowLength*>(cons);
+				break;
+			}
+		}
+		if (!prevCons || prevCons->noteRowId != modelStack->noteRowId) {
 			goto editLengthWithNewAction;
 		}
 
@@ -5928,6 +5934,7 @@ ramError:
 
 		void* consMemory = GeneralMemoryAllocator::get().allocLowSpeed(sizeof(ConsequenceNoteRowLength));
 		if (!consMemory) {
+			action->openForAdditions = false;
 			goto ramError;
 		}
 

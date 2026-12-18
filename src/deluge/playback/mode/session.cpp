@@ -130,7 +130,7 @@ void Session::armNextSection(int32_t oldSection, int32_t numRepetitions) {
 	}
 	// grid mode - just go to the next section, no need to worry about what order they're in
 	else if (currentSong->sessionLayout == SessionLayoutType::SessionLayoutTypeGrid) {
-		if (oldSection < kMaxNumSections) {
+		if (oldSection + 1 < kMaxNumSections) {
 			userWantsToArmClipsToStartOrSolo(oldSection + 1, NULL, true, false, false, numRepetitions, false);
 			lastSectionArmed = oldSection + 1;
 			return;
@@ -167,7 +167,7 @@ bool Session::giveClipOpportunityToBeginLinearRecording(Clip* clip, int32_t clip
 
 		// if we're creating a new recording based on a previous clip on the same
 		// output, set current clip to the new one
-		else if (currentClipHasSameOutput && getCurrentUI()->toClipMinder()) {
+		else if (currentClipHasSameOutput && getCurrentUI() && getCurrentUI()->toClipMinder()) {
 
 			currentSong->setCurrentClip(clip);
 			getCurrentUI()->focusRegained(); // A bit shifty...
@@ -239,7 +239,7 @@ void Session::doLaunch(bool isFillLaunch) {
 	currentSong->deactivateAnyArrangementOnlyClips(); // In case any still playing after switch from arrangement
 
 	bool anyLinearRecordingBefore = false;
-	bool anySoloingAfter = false;
+	bool anySoloingAfter = isFillLaunch ? currentSong->anyClipsSoloing : false;
 	bool anyClipsStillActiveAfter = false;
 
 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
@@ -598,7 +598,8 @@ doNormalLaunch:
 
 	if (!isFillLaunch) {
 		// If some Clips are playing and they're all in the same section, we want to arm the next section
-		if (sectionWasJustLaunched && currentSong->sections[lastSectionArmed].numRepetitions >= 1) {
+		if (sectionWasJustLaunched && lastSectionArmed < kMaxNumSections
+		    && currentSong->sections[lastSectionArmed].numRepetitions >= 1) {
 			armNextSection(lastSectionArmed);
 		}
 
@@ -897,6 +898,7 @@ doTempolessRecording:
 // clipIndex is optional
 void Session::cancelArmingForClip(Clip* clip, int32_t* clipIndex) {
 	clip->armState = ArmState::OFF;
+	clip->fillEventAtTickCount = 0;
 
 	if (clip->getCurrentlyRecordingLinearly()) {
 		bool anyDeleted = currentSong->deletePendingOverdubs(clip->output, clipIndex);
@@ -1328,7 +1330,7 @@ void Session::userWantsToArmClipsToStartOrSolo(uint8_t section, Clip* clip, bool
 		    clip->loopLength); // Allow it to return our same Clip if it wants - and if it's active, which could be what
 		                       // we want in the case of arming-to-solo if Clip already active
 
-		if (clip->launchStyle == LaunchStyle::FILL) {
+		if (clip->launchStyle == LaunchStyle::FILL && waitForClip) {
 			longestStartingClipLength = waitForClip->loopLength;
 		}
 		else {
@@ -1354,7 +1356,7 @@ void Session::userWantsToArmClipsToStartOrSolo(uint8_t section, Clip* clip, bool
 		}
 
 		// If section was empty, use longest clip waitForClip length instead
-		if (longestStartingClipLength == 0) {
+		if (longestStartingClipLength == 0 && waitForClip) {
 			longestStartingClipLength = waitForClip->loopLength;
 		}
 	}
@@ -1918,14 +1920,17 @@ int32_t Session::getCurrentSection() {
 			}
 		}
 		else {
-			if (ALPHA_OR_BETA_VERSION && clip->section > kMaxNumSections) {
+			if (clip->section >= kMaxNumSections) {
+#if ALPHA_OR_BETA_VERSION
 				FREEZE_WITH_ERROR("E243");
+#endif
+				continue;
 			}
 			anyUnlaunchedLoopablesInSection[clip->section] = true;
 		}
 	}
 
-	if (anyUnlaunchedLoopablesInSection[section]) {
+	if (section >= kMaxNumSections || anyUnlaunchedLoopablesInSection[section]) {
 		return 255;
 	}
 	return section;
@@ -2493,6 +2498,7 @@ void Session::soloClipRightNow(ModelStackWithTimelineCounter* modelStack) {
 					// As noted above, non-solo arming is not allowed now that there will be a Clip soloing.
 					if (thisClip->armState == ArmState::ON_NORMAL) {
 						thisClip->armState = ArmState::OFF;
+						thisClip->fillEventAtTickCount = 0;
 						cancelledAnyArming = true;
 					}
 				}

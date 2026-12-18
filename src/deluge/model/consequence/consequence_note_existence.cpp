@@ -18,9 +18,11 @@
 #include "model/consequence/consequence_note_existence.h"
 #include "definitions_cxx.hpp"
 #include "model/clip/instrument_clip.h"
+#include "model/model_stack.h"
 #include "model/note/note.h"
 #include "model/note/note_row.h"
 #include "model/note/note_vector.h"
+#include "model/output.h"
 #include "util/misc.h"
 
 ConsequenceNoteExistence::ConsequenceNoteExistence(InstrumentClip* newClip, int32_t newNoteRowId, Note* note,
@@ -39,7 +41,16 @@ ConsequenceNoteExistence::ConsequenceNoteExistence(InstrumentClip* newClip, int3
 Error ConsequenceNoteExistence::revert(TimeType time, ModelStack* modelStack) {
 	NoteRow* noteRow = clip->getNoteRowFromId(noteRowId);
 	if (!noteRow) {
-		return Error::BUG;
+		if (time != util::to_underlying(type) && clip->output && clip->output->type != OutputType::KIT) {
+			ModelStackWithTimelineCounter* modelStackWithTimelineCounter = modelStack->addTimelineCounter(clip);
+			noteRow = clip->getOrCreateNoteRowForYNote(noteRowId, modelStackWithTimelineCounter)->getNoteRowAllowNull();
+			if (!noteRow) {
+				return Error::INSUFFICIENT_RAM;
+			}
+		}
+		else {
+			return Error::BUG;
+		}
 	}
 
 	if (time == util::to_underlying(type)) {

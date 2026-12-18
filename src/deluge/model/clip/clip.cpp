@@ -21,6 +21,7 @@
 #include "gui/views/session_view.h"
 #include "gui/views/view.h"
 #include "io/debug/log.h"
+#include "io/midi/midi_follow.h"
 #include "memory/general_memory_allocator.h"
 #include "model/action/action_logger.h"
 #include "model/clip/audio_clip.h"
@@ -74,6 +75,7 @@ Clip::Clip(ClipType newType) : type(newType) {
 }
 
 Clip::~Clip() {
+	midiFollow.removeClip(this);
 	if (getCurrentClip() == this) {
 		currentSong->setCurrentClip(nullptr);
 	}
@@ -128,6 +130,7 @@ void Clip::setupForRecordingAsAutoOverdub(Clip* existingClip, Song* song, OverDu
 }
 
 bool Clip::cancelAnyArming() {
+	fillEventAtTickCount = 0;
 	if (armState != ArmState::OFF) {
 		armState = ArmState::OFF;
 		return true;

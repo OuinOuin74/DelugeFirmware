@@ -28,7 +28,17 @@ ConsequenceOutputExistence::ConsequenceOutputExistence(Output* newOutput, Existe
 	type = newType;
 }
 
-// TODO: wait a minute, do we have a memory leak here? Never deletes the Output?
+void ConsequenceOutputExistence::prepareForDestruction(int32_t whichQueueActionIn, Song* song) {
+	if (whichQueueActionIn != util::to_underlying(type)) {
+		// Safety guard: never destroy an Output that is still live in song->firstOutput
+		for (Output* o = song->firstOutput; o; o = o->next) {
+			if (o == output) {
+				return;
+			}
+		}
+		song->deleteOutput(output);
+	}
+}
 
 Error ConsequenceOutputExistence::revert(TimeType time, ModelStack* modelStack) {
 	if (time != util::to_underlying(type)) { // Re-create

@@ -49,6 +49,7 @@ extern uint8_t currentlyAccessingCard;
 #define MAX_FILE_SIZE_MAGNITUDE 32
 
 SampleRecorder::SampleRecorder() {
+	memset(&file, 0, sizeof(file));
 	sample = NULL;
 	keepingReasonsForFirstClusters = false;
 	allowFileAlterationAfter = false;
@@ -364,6 +365,23 @@ void SampleRecorder::setRecordingThreshold(RecorderConfig config) {
 
 		thresholdRecording = true;
 		minThresholdMargin = std::max<uint32_t>(sample->fileLoopStartSamples, 256);
+		uint32_t bytesPerSample = 3 * recordingNumChannels;
+		if (audioFileManager.clusterSize > sample->audioDataStartPosBytes && bytesPerSample > 0) {
+			uint32_t maxSamplesInCluster0 =
+			    (audioFileManager.clusterSize - sample->audioDataStartPosBytes) / bytesPerSample;
+			uint32_t maxThresholdMargin = (maxSamplesInCluster0 > SSI_TX_BUFFER_NUM_SAMPLES)
+			                                  ? (maxSamplesInCluster0 - SSI_TX_BUFFER_NUM_SAMPLES)
+			                                  : 0;
+			if (maxThresholdMargin && minThresholdMargin > maxThresholdMargin) {
+				minThresholdMargin = maxThresholdMargin;
+				if (recordingExtraMargins && sample->fileLoopStartSamples > minThresholdMargin) {
+					sample->fileLoopStartSamples = minThresholdMargin;
+					if (currentRecordCluster && currentRecordClusterIndex == 0) {
+						*(uint32_t*)&currentRecordCluster->data[88] = sample->fileLoopStartSamples;
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -412,6 +430,9 @@ aborted:
 
 		// Delete the file if one was created
 		if (!filePathCreated.isEmpty()) {
+			if (file.obj.fs) {
+				f_close(&file);
+			}
 
 			FRESULT result = f_unlink(filePathCreated.get());
 
@@ -738,6 +759,10 @@ Error SampleRecorder::finalizeRecordedFile() {
 			    sample->audioDataStartPosBytes
 			    + sample->audioDataLengthBytes; // These were written to in totalSampleLengthNowKnown().
 			Error error = truncateFileDownToSize(correctLength);
+			if (error != Error::NONE) {
+				f_close(&file);
+				return error;
+			}
 		}
 
 		FRESULT result = f_close(&file);
@@ -1219,9 +1244,15 @@ void SampleRecorder::endSyncedRecording(int32_t buttonLatencyForTempolessRecordi
 			numMoreSamplesToCapture += kAudioClipMarginSizePostEnd; // Means we also have an audioClip
 		}
 
-		uint32_t loopEndPointSamples = numSamplesCaptured + numMoreSamplesTilEndLoopPoint;
+		int64_t loopEndPointSamplesSigned = (int64_t)numSamplesCaptured + numMoreSamplesTilEndLoopPoint;
+		int64_t totalLengthSamplesSigned = (int64_t)numSamplesCaptured + numMoreSamplesToCapture;
 
-		totalSampleLengthNowKnown(numSamplesCaptured + numMoreSamplesToCapture, loopEndPointSamples);
+		if (loopEndPointSamplesSigned <= (int64_t)sample->fileLoopStartSamples || totalLengthSamplesSigned <= 0) {
+			abort();
+			return;
+		}
+
+		totalSampleLengthNowKnown((uint32_t)totalLengthSamplesSigned, (uint32_t)loopEndPointSamplesSigned);
 
 		if (numMoreSamplesToCapture <= 0) {
 			if (numMoreSamplesToCapture < 0) {
@@ -1615,24 +1646,6 @@ writeFailed:
 		if (result) {
 			return Error::SD_CARD;
 		}
-
-		if (action != MonitoringAction::NONE || capturedTooMuch) {
-
-			FRESULT fres = f_open(&file, sample->filePath.get(), FA_WRITE);
-			if (fres) {
-				return Error::SD_CARD;
-			}
-
-			Error error = truncateFileDownToSize(dataLengthAfterAction + sample->audioDataStartPosBytes);
-			if (error != Error::NONE) {
-				return error;
-			}
-
-			fres = f_close(&file);
-			if (fres) {
-				return Error::SD_CARD;
-			}
-		}
 	}
 	else { // Or if there was nothing further to write (very rare)...
 
@@ -1644,6 +1657,25 @@ writeFailed:
 
 		audioFileManager.removeReasonFromCluster(currentWriteCluster, "E238");
 		currentWriteCluster = NULL;
+	}
+
+	if (action != MonitoringAction::NONE || capturedTooMuch) {
+
+		FRESULT fres = f_open(&file, sample->filePath.get(), FA_WRITE);
+		if (fres) {
+			return Error::SD_CARD;
+		}
+
+		Error error = truncateFileDownToSize(dataLengthAfterAction + sample->audioDataStartPosBytes);
+		if (error != Error::NONE) {
+			f_close(&file);
+			return error;
+		}
+
+		fres = f_close(&file);
+		if (fres) {
+			return Error::SD_CARD;
+		}
 	}
 
 	return Error::NONE;

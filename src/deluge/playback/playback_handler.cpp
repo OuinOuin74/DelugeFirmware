@@ -598,12 +598,15 @@ void PlaybackHandler::actionTimerTick() {
 	timeLastTimerTickBig = timeNextTimerTickBig;
 
 	// Do any swung ticks up to and including now.
-	// Warning - this could do a song swap and reset a bunch of stuff
-	while (lastSwungTickActioned + swungTicksTilNextEvent <= lastTimerTickActioned) {
+	// Warning - this could do a song swap, stop playback, or reset a bunch of stuff
+	while ((playbackState & PLAYBACK_CLOCK_INTERNAL_ACTIVE)
+	       && lastSwungTickActioned + swungTicksTilNextEvent <= lastTimerTickActioned) {
 		actionSwungTick();
 	}
 
-	actionTimerTickPart2();
+	if (playbackState & PLAYBACK_CLOCK_INTERNAL_ACTIVE) {
+		actionTimerTickPart2();
+	}
 
 	currentlyActioningTimerTick = false;
 }
@@ -937,7 +940,7 @@ int32_t PlaybackHandler::getNumSwungTicksInSinceLastTimerTick(uint32_t* timeRema
 		uint32_t timeTilNextFiddledWith =
 		    (uint32_t)(timeTilNextTimerTick * 50) / (uint32_t)(50 - currentSong->swingAmount);
 		if (!timeTilNextFiddledWith) {
-			return 1; // Otherwise we'd get a negative number when subtracting 1 below
+			return (swingInterval << 1) - 1; // Otherwise we'd get a negative number when subtracting 1 below
 		}
 		int32_t ticksTilEnd = (uint32_t)(timeTilNextFiddledWith - 1) / (uint32_t)timePerTimerTick + 1; // Rounds up.
 		return (swingInterval << 1) - ticksTilEnd;
@@ -1158,6 +1161,9 @@ goAgain:
 
 	// Or if it has happened...
 	else {
+		if (timePerInputTickMovingAverage == 0) {
+			return 0;
+		}
 		if (timeSinceLastInputTick >= timePerInputTickMovingAverage) {
 			timeSinceLastInputTick = timePerInputTickMovingAverage - 1;
 		}
@@ -1323,7 +1329,7 @@ void PlaybackHandler::analogClockRisingEdge(uint32_t time) {
 		}
 	}
 
-	if (playbackState) {
+	if (isEitherClockActive()) {
 		inputTick(true, time);
 	}
 
@@ -1512,7 +1518,7 @@ void PlaybackHandler::clockMessageReceived(uint32_t time) {
 	}
 	// D_PRINTLN("clock");
 
-	if (playbackState) {
+	if (isEitherClockActive()) {
 		inputTick(false, time);
 	}
 }
@@ -1671,9 +1677,9 @@ void PlaybackHandler::inputTick(bool fromTriggerClock, uint32_t time) {
 		uint32_t inputTicksPer;
 		getInternalTicksToInputTicksRatio(&inputTicksPer, &internalTicksPer);
 
-		uint32_t thisTimePerInternalTick = timeLastInputTickTook * inputTicksPer / internalTicksPer;
+		uint32_t thisTimePerInternalTick = std::max<uint32_t>(1, timeLastInputTickTook * inputTicksPer / internalTicksPer);
 
-		veryCurrentTimePerInternalTickInverse = 2147483647 / ((thisTimePerInternalTick * 3) >> 1);
+		veryCurrentTimePerInternalTickInverse = 2147483647 / std::max<uint32_t>(1, (thisTimePerInternalTick * 3) >> 1);
 
 		// Lowpass
 		int32_t distanceToGo = thisTimePerInternalTick - lowpassedTimePerInternalTick;
@@ -1701,7 +1707,8 @@ void PlaybackHandler::inputTick(bool fromTriggerClock, uint32_t time) {
 			slowpassedTimePerInternalTick = lowpassedTimePerInternalTick << slowpassedTimePerInternalTickSlowness;
 			stickyTimePerInternalTick = lowpassedTimePerInternalTick;
 
-			stickyCurrentTimePerInternalTickInverse = 2147483647 / ((stickyTimePerInternalTick * 3) >> 1);
+			stickyCurrentTimePerInternalTickInverse =
+			    2147483647 / std::max<uint32_t>(1, (stickyTimePerInternalTick * 3) >> 1);
 		}
 		else if ((slowpassedTimePerInternalTick >> (slowpassedTimePerInternalTickSlowness + 2))
 		             > multiply_32x32_rshift32(1084479242, stickyTimePerInternalTick)
@@ -1711,15 +1718,16 @@ void PlaybackHandler::inputTick(bool fromTriggerClock, uint32_t time) {
 			stickyTimePerInternalTick = lowpassedTimePerInternalTick =
 			    slowpassedTimePerInternalTick >> slowpassedTimePerInternalTickSlowness;
 
-			stickyCurrentTimePerInternalTickInverse = 2147483647 / ((stickyTimePerInternalTick * 3) >> 1);
+			stickyCurrentTimePerInternalTickInverse =
+			    2147483647 / std::max<uint32_t>(1, (stickyTimePerInternalTick * 3) >> 1);
 		}
 	}
 
 	// Calculating time per input tick for the purpose of scheduling internal ticks. TODO: this code largely mirrors
 	// what the tempo magnitude matching code above does - could be combined. Or not?
 	if (numInputTickTimesCounted) {
-		timePerInputTickMovingAverage =
-		    (uint32_t)(timeThisInputTick - timeLastInputTicks[numInputTickTimesCounted - 1]) / numInputTickTimesCounted;
+		timePerInputTickMovingAverage = std::max<uint32_t>(
+		    1, (uint32_t)(timeThisInputTick - timeLastInputTicks[numInputTickTimesCounted - 1]) / numInputTickTimesCounted);
 		resetTimePerInternalTickMovingAverage();
 	}
 
@@ -2307,10 +2315,11 @@ void PlaybackHandler::resyncInternalTicksToInputTicks(Song* song) {
 // This is that special MIDI command for Todd T
 void PlaybackHandler::forceResetPlayPos(Song* song) {
 	if (playbackState) {
+		bool wasUsingExternalClock = (playbackState & PLAYBACK_CLOCK_EXTERNAL_ACTIVE);
 
 		endPlayback();
 
-		if (playbackState & PLAYBACK_CLOCK_EXTERNAL_ACTIVE) {
+		if (wasUsingExternalClock) {
 			setupPlaybackUsingExternalClock();
 		}
 
@@ -2435,7 +2444,9 @@ void PlaybackHandler::finishTempolessRecording(bool shouldStartPlaybackAgain, in
 				uint32_t oldLength = clip->loopLength;
 				clip->loopLength = ticksLong;
 
-				action->recordClipLengthChange(clip, oldLength);
+				if (action) {
+					action->recordClipLengthChange(clip, oldLength);
+				}
 			}
 
 			clip->originalLength =
@@ -2890,7 +2901,9 @@ void PlaybackHandler::midiCCReceived(MIDIDevice* fromDevice, uint8_t channel, ui
 	bool isMPE = fromDevice->ports[MIDI_DIRECTION_INPUT_TO_DELUGE].isChannelPartOfAnMPEZone(channel);
 
 	if (isMPE) {
-		fromDevice->defaultInputMPEValuesPerMIDIChannel[channel][1] = (value - 64) << 9;
+		if (ccNumber == 74) {
+			fromDevice->defaultInputMPEValuesPerMIDIChannel[channel][1] = (value - 64) << 9;
+		}
 	}
 	else {
 		int32_t channelOrZone = fromDevice->ports[MIDI_DIRECTION_INPUT_TO_DELUGE].channelToZone(channel);
@@ -3071,8 +3084,13 @@ doCreateNextOverdub:
 
 			// If we're holding down a Clip in Session View, prioritize that
 			if (getRootUI() == &sessionView && currentUIMode == UI_MODE_CLIP_PRESSED_IN_SONG_VIEW) {
-				clipToCreateOverdubFrom = sessionView.getClipOnScreen(sessionView.selectedClipPressYDisplay);
-				clipIndexToCreateOverdubFrom = sessionView.selectedClipPressYDisplay + currentSong->songViewYScroll;
+				clipToCreateOverdubFrom = sessionView.getClipForLayout();
+				if (clipToCreateOverdubFrom) {
+					clipIndexToCreateOverdubFrom = currentSong->sessionClips.getIndexForClip(clipToCreateOverdubFrom);
+					if (clipIndexToCreateOverdubFrom < 0) {
+						clipToCreateOverdubFrom = NULL;
+					}
+				}
 				sessionView.performActionOnPadRelease = false;
 			}
 

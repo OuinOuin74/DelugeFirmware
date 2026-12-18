@@ -25,6 +25,7 @@ class Output;
 class ConsequenceOutputExistence final : public Consequence {
 public:
 	ConsequenceOutputExistence(Output* newOutput, ExistenceChangeType newType);
+	void prepareForDestruction(int32_t whichQueueActionIn, Song* song) override;
 	Error revert(TimeType time, ModelStack* modelStack) override;
 
 	Output* output;

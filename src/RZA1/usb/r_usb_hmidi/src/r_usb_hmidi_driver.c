@@ -354,7 +354,7 @@ static void usb_hmidi_enumeration_sequence(usb_utr_t* mess)
     uint8_t protocol;
 #ifdef USB_DEBUGPRINT_PP
     uint8_t* table;
-    uint8_t pdata[32], j;
+    uint8_t pdata[33], j;
 #endif /* #ifdef USB_DEBUGPRINT_PP */
 
     /* Branch for Enumeration Sequence */
@@ -405,11 +405,15 @@ static void usb_hmidi_enumeration_sequence(usb_utr_t* mess)
                 table = (uint8_t*)&g_usb_hmidi_str_desc_data[mess->ip];
 
                 /* String descriptor bLength check */
-                if (table[0] < (uint8_t)(32 * 2 + 2))
+                if (table[0] < 2)
                 {
-                    /* Number of characters = bLength /2 -1  */
+                    table[0] = 0;
+                }
+                else if (table[0] < (uint8_t)(32 * 2 + 2))
+                {
+                    /* Number of characters = (bLength - 2) / 2 */
                     /* 1 character 16bit(UNICODE String) */
-                    table[0] = (uint8_t)(table[0] / 2 - 1);
+                    table[0] = (uint8_t)((table[0] - 2) / 2);
                 }
                 else
                 {
@@ -422,7 +426,7 @@ static void usb_hmidi_enumeration_sequence(usb_utr_t* mess)
                 }
                 pdata[table[0]] = 0;
 
-                deviceName = pdata;
+                deviceName = (char const*)pdata;
             }
             else
             {
@@ -566,7 +570,6 @@ uint16_t usb_hmidi_pipe_info(usb_utr_t* ptr, uint8_t* table, uint16_t speed, uin
                 if (endpointDirection == USB_EP_IN)
                 {
                     uartPrintln("found in-pipe");
-                    detect_in_pipe  = USB_ON;
                     pipeTableOffset = USB_EPL;
 
                     int minPipe, maxPipe;
@@ -596,6 +599,7 @@ uint16_t usb_hmidi_pipe_info(usb_utr_t* ptr, uint8_t* table, uint16_t speed, uin
                     goto moveOnToNextDescriptor;
 
 pickedReceivePipe:
+                    detect_in_pipe = USB_ON;
                     uartPrint("picked receive pipe: ");
                     uartPrintNumber(pipe);
                     pipetbl[pipeTableOffset] = pipe;
@@ -825,6 +829,11 @@ void hmidi_detach(usb_utr_t* ptr, uint16_t devadr, uint16_t data2)
         int devAddrHere = g_usb_hmidi_tmp_ep_tbl[USB_CFG_USE_USBIP][d][3] >> USB_DEVADDRBIT;
         if (devAddrHere == devadr)
             break;
+    }
+
+    if (d >= MAX_NUM_USB_MIDI_DEVICES)
+    {
+        return;
     }
 
     // Clear endpoint table

@@ -598,7 +598,7 @@ int32_t Arrangement::getPosAtWhichClipWillCut(ModelStackWithTimelineCounter cons
 	}
 	else {
 		if (clip->currentlyPlayingReversed) {
-			cutPos = clipInstance->length - cutPos;
+			cutPos = clip->loopLength - cutPos;
 			if (cutPos > 0 && cutPos >= clip->getLivePos()) { // Same reasoning as comment below.
 				cutPos = -2147483648;
 			}
