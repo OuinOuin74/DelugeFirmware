@@ -167,6 +167,14 @@ void RuntimeFeatureSettings::init() {
 	SetupOnOffSetting(settings[RuntimeFeatureSettingType::EnableKeyboardViewSidebarMenuExit],
 	                  STRING_FOR_COMMUNITY_FEATURE_KEYBOARD_VIEW_SIDEBAR_MENU_EXIT, "enableKeyboardViewSidebarMenuExit",
 	                  RuntimeFeatureStateToggle::Off);
+
+	// MasterGlue: fixed-setting feedforward RMS glue compressor after the song's compressor
+	SetupOnOffSetting(settings[RuntimeFeatureSettingType::MasterGlue], STRING_FOR_COMMUNITY_FEATURE_MASTER_GLUE,
+	                  "masterGlue", RuntimeFeatureStateToggle::Off);
+
+	// MasterLimiter: zero-latency brickwall limiter at the end of the master render chain
+	SetupOnOffSetting(settings[RuntimeFeatureSettingType::MasterLimiter], STRING_FOR_COMMUNITY_FEATURE_MASTER_LIMITER,
+	                  "masterLimiter", RuntimeFeatureStateToggle::Off);
 }
 
 void RuntimeFeatureSettings::readSettingsFromFile() {

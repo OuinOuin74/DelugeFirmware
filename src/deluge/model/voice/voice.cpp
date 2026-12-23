@@ -210,6 +210,7 @@ bool Voice::noteOn(ModelStackWithVoice* modelStack, int32_t newNoteCodeBeforeArp
 	for (int32_t e = 0; e < kNumEnvelopes; e++) {
 		sourceValues[util::to_underlying(PatchSource::ENVELOPE_0) + e] = envelopes[e].noteOn(e, sound, this);
 	}
+	envelopesNeedPatching = true;
 
 	if (resetEnvelopes) {
 		for (int32_t s = 0; s < kNumSources; s++) {
@@ -727,9 +728,11 @@ bool Voice::sampleZoneChanged(ModelStackWithVoice* modelStack, int32_t s, Marker
 			                        paramFinalValues[params::LOCAL_ENV_0_DECAY + e],
 			                        paramFinalValues[params::LOCAL_ENV_0_SUSTAIN + e], release, decayTableSmall8);
 			uint32_t anyChange = (old != sourceValues[util::to_underlying(PatchSource::ENVELOPE_0) + e]);
+			anyChange |= envelopesNeedPatching;
 			sourcesChanged |= anyChange << (util::to_underlying(PatchSource::ENVELOPE_0) + e);
 		}
 	}
+	envelopesNeedPatching = false;
 
 	bool unassignVoiceAfter =
 	    (envelopes[0].state

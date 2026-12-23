@@ -18,6 +18,7 @@
 #include "processing/engines/audio_engine.h"
 #include "definitions_cxx.hpp"
 #include "dsp/envelope_follower/absolute_value.h"
+#include "dsp/master_bus.h"
 #include "dsp/reverb/reverb.hpp"
 #include "dsp/timestretch/time_stretcher.h"
 #include "gui/context_menu/sample_browser/kit.h"
@@ -37,6 +38,7 @@
 #include "model/instrument/kit.h"
 #include "model/mod_controllable/mod_controllable_audio.h"
 #include "model/sample/sample_recorder.h"
+#include "model/settings/runtime_feature_settings.h"
 #include "model/song/song.h"
 #include "model/voice/voice.h"
 #include "model/voice/voice_sample.h"
@@ -299,6 +301,7 @@ void killAllSound() {
 		currentSong->globalEffectable.compressor.reset();
 	}
 
+	deluge::dsp::resetMasterBus();
 	reverb.clear();
 }
 
@@ -868,9 +871,19 @@ startAgain:
 		logAction("mastercomp end");
 	}
 
+	// End-of-chain master glue compressor (Community Features toggle, off by default)
+	deluge::dsp::renderMasterGlue(
+	    renderingBuffer.data(), numSamples,
+	    runtimeFeatureSettings.get(RuntimeFeatureSettingType::MasterGlue) == RuntimeFeatureStateToggle::On);
+
 	metronome.render(renderingBuffer.data(), numSamples);
 
 	approxRMSLevel = envelopeFollower.calcApproxRMS(renderingBuffer.data(), numSamples);
+
+	// End-of-chain zero-latency brickwall limiter (after metronome & level meter reading; off by default)
+	deluge::dsp::renderMasterLimiter(
+	    renderingBuffer.data(), numSamples,
+	    runtimeFeatureSettings.get(RuntimeFeatureSettingType::MasterLimiter) == RuntimeFeatureStateToggle::On);
 
 	// Monitoring setup
 	doMonitoring = false;

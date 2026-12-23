@@ -75,6 +75,9 @@ public:
 	int32_t filterGainLastTime;
 
 	bool doneFirstRender;
+	/// Set by noteOn: initial patching ran before envelopes were set up, so the first render must re-patch their
+	/// destinations even if the envelope output hasn't changed since noteOn (e.g. instant attack with full sustain).
+	bool envelopesNeedPatching{false};
 	bool previouslyIgnoredNoteOff;
 	bool sustainDeferredNoteOff{false}; // Key released while the pedal was down
 	uint8_t whichExpressionSourcesCurrentlySmoothing;

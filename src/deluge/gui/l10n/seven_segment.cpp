@@ -488,6 +488,9 @@ PLACE_SDRAM_DATA Language seven_segment{
         {STRING_FOR_TIME_STRETCH_HQ, "HQ"},
 
         {STRING_FOR_NEW_VERSION, "NEW"},
+
+        {STRING_FOR_COMMUNITY_FEATURE_MASTER_GLUE, "GLUE"},
+        {STRING_FOR_COMMUNITY_FEATURE_MASTER_LIMITER, "LIMT"},
     },
     &built_in::english,
 };

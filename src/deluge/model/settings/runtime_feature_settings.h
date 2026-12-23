@@ -59,6 +59,8 @@ enum RuntimeFeatureSettingType : uint32_t {
 	EnableGrainFX,
 	EmulatedDisplay,
 	EnableKeyboardViewSidebarMenuExit,
+	MasterGlue,
+	MasterLimiter,
 	MaxElement // Keep as boundary
 };
 

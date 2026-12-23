@@ -44,6 +44,8 @@ SettingToggle menuLightShiftLed(RuntimeFeatureSettingType::LightShiftLed);
 SettingToggle menuEnableGrainFX(RuntimeFeatureSettingType::EnableGrainFX);
 EmulatedDisplay menuEmulatedDisplay{};
 SettingToggle menuEnableKeyboardViewSidebarMenuExit(RuntimeFeatureSettingType::EnableKeyboardViewSidebarMenuExit);
+SettingToggle menuMasterGlue(RuntimeFeatureSettingType::MasterGlue);
+SettingToggle menuMasterLimiter(RuntimeFeatureSettingType::MasterLimiter);
 
 std::array<MenuItem*, RuntimeFeatureSettingType::MaxElement - kNonTopLevelSettings> subMenuEntries{
     &menuDrumRandomizer,
@@ -62,7 +64,9 @@ std::array<MenuItem*, RuntimeFeatureSettingType::MaxElement - kNonTopLevelSettin
     &menuLightShiftLed,
     &menuEnableGrainFX,
     &menuEmulatedDisplay,
-    &menuEnableKeyboardViewSidebarMenuExit};
+    &menuEnableKeyboardViewSidebarMenuExit,
+    &menuMasterGlue,
+    &menuMasterLimiter};
 
 Settings::Settings(l10n::String name, l10n::String title) : menu_item::Submenu(name, title, subMenuEntries) {
 }

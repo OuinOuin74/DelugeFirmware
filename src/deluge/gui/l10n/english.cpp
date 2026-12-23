@@ -935,6 +935,9 @@ PLACE_SDRAM_DATA Language english{
         {STRING_FOR_TIME_STRETCH_HQ, "HQ"},
 
         {STRING_FOR_NEW_VERSION, "New version"},
+
+        {STRING_FOR_COMMUNITY_FEATURE_MASTER_GLUE, "Master glue"},
+        {STRING_FOR_COMMUNITY_FEATURE_MASTER_LIMITER, "Master limiter"},
     },
 };
 } // namespace deluge::l10n::built_in

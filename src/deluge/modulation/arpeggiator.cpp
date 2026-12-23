@@ -58,6 +58,7 @@ Arpeggiator::Arpeggiator() : notes(sizeof(ArpNote), 16, 0, 8, 8), notesAsPlayed(
 // Surely this shouldn't be quite necessary?
 void ArpeggiatorForDrum::reset() {
 	arpNote.velocity = 0;
+	noteCodeCurrentlyOnPreArp = ARP_NOTE_NONE;
 }
 
 void ArpeggiatorBase::resetRatchet() {
@@ -75,6 +76,7 @@ void ArpeggiatorBase::resetRhythm() {
 void Arpeggiator::reset() {
 	notes.empty();
 	notesAsPlayed.empty();
+	noteCodeCurrentlyOnPreArp = ARP_NOTE_NONE;
 }
 
 void ArpeggiatorForDrum::noteOn(ArpeggiatorSettings* settings, int32_t noteCode, int32_t velocity,
@@ -276,14 +278,13 @@ void Arpeggiator::noteOff(ArpeggiatorSettings* settings, int32_t noteCodePreArp,
 				instruction->outputMIDIChannelOff = arpNote->outputMemberChannel;
 			}
 
-			// Or if yes arpeggiation, we'll only stop right now if that was the last note to switch off. Otherwise,
-			// it'll turn off soon with the arpeggiation.
+			// Or if yes arpeggiation, switch off what is sounding if it's this note or if this is the last note held.
+			// Comparing whichNoteCurrentlyOnPostArp against notesKey fails in AS_PLAYED mode because the two arrays
+			// have different orderings.
 			else {
-				if (notes.getNumElements() == 1) {
-					if (whichNoteCurrentlyOnPostArp == notesKey && gateCurrentlyActive) {
-						instruction->noteCodeOffPostArp = noteCodeCurrentlyOnPostArp;
-						instruction->outputMIDIChannelOff = outputMIDIChannelForNoteCurrentlyOnPostArp;
-					}
+				bool sounding = (noteCodeCurrentlyOnPreArp == noteCodePreArp);
+				if (gateCurrentlyActive && (sounding || notes.getNumElements() == 1)) {
+					switchAnyNoteOff(instruction);
 				}
 			}
 
@@ -327,6 +328,7 @@ void ArpeggiatorBase::switchAnyNoteOff(ArpReturnInstruction* instruction) {
 		instruction->noteCodeOffPostArp = noteCodeCurrentlyOnPostArp;
 		instruction->outputMIDIChannelOff = outputMIDIChannelForNoteCurrentlyOnPostArp;
 		gateCurrentlyActive = false;
+		noteCodeCurrentlyOnPreArp = ARP_NOTE_NONE;
 	}
 }
 
@@ -750,8 +752,8 @@ void Arpeggiator::switchNoteOn(ArpeggiatorSettings* settings, ArpReturnInstructi
 			arpNote->velocity = MIN_MPE_MODULATED_VELOCITY;
 		}
 		// Play the note
-		noteCodeCurrentlyOnPostArp =
-		    arpNote->inputCharacteristics[util::to_underlying(MIDICharacteristic::NOTE)] + (int32_t)currentOctave * 12;
+		noteCodeCurrentlyOnPreArp = arpNote->inputCharacteristics[util::to_underlying(MIDICharacteristic::NOTE)];
+		noteCodeCurrentlyOnPostArp = noteCodeCurrentlyOnPreArp + (int32_t)currentOctave * 12;
 		instruction->noteCodeOnPostArp = noteCodeCurrentlyOnPostArp;
 		instruction->arpNoteOn = arpNote;
 	}
@@ -802,7 +804,12 @@ void ArpeggiatorBase::updateParams(uint32_t sequenceLength, uint32_t rhythmValue
 void ArpeggiatorBase::render(ArpeggiatorSettings* settings, int32_t numSamples, uint32_t gateThreshold,
                              uint32_t phaseIncrement, uint32_t sequenceLength, uint32_t rhythmValue,
                              uint32_t ratchAmount, uint32_t ratchProb, ArpReturnInstruction* instruction) {
-	if (settings->mode == ArpMode::OFF || !hasAnyInputNotesActive()) {
+	if (settings->mode == ArpMode::OFF) {
+		return;
+	}
+	if (!hasAnyInputNotesActive()) {
+		// Safety net: with no notes held, nothing the arp switched on may stay on
+		switchAnyNoteOff(instruction);
 		return;
 	}
 

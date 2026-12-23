@@ -313,6 +313,7 @@ public:
 	bool playedFirstArpeggiatedNoteYet;
 	uint8_t lastVelocity;
 	int16_t noteCodeCurrentlyOnPostArp;
+	int16_t noteCodeCurrentlyOnPreArp{ARP_NOTE_NONE};
 	uint8_t outputMIDIChannelForNoteCurrentlyOnPostArp;
 
 	// Playing state

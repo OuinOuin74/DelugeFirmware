@@ -869,6 +869,10 @@ enum class String : size_t {
 	// string for saving incremented song version in overwrite prompt
 	STRING_FOR_NEW_VERSION,
 
+	// strings for master-bus end-of-chain effects
+	STRING_FOR_COMMUNITY_FEATURE_MASTER_GLUE,
+	STRING_FOR_COMMUNITY_FEATURE_MASTER_LIMITER,
+
 	STRING_LAST
 };
 
