@@ -821,8 +821,11 @@ void PatchCableSet::readPatchCablesFromFile(int32_t readAutomationUpToPos) {
 					source = stringToSource(storageManager.readTagOrAttributeValue());
 				}
 				else if (!strcmp(tagName, "destination")) {
-					destinationParamDescriptor.setToHaveParamOnly(params::fileStringToParam(
-					    params::Kind::UNPATCHED_SOUND, storageManager.readTagOrAttributeValue(), true));
+					params::ParamType p = params::fileStringToParam(params::Kind::UNPATCHED_SOUND,
+					                                                storageManager.readTagOrAttributeValue(), true);
+					if (p != params::GLOBAL_NONE) {
+						destinationParamDescriptor.setToHaveParamOnly(p);
+					}
 				}
 				else if (!strcmp(tagName, "amount")) {
 					tempParam.readFromFile(readAutomationUpToPos);

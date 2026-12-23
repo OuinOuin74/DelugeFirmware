@@ -27,7 +27,43 @@
 #include "deluge/drivers/rspi/rspi.h"
 #include "deluge/util/cfunctions.h"
 
-#define OLED_CODE_FOR_CV 1
+#define OLED_CODE_FOR_CV         1
+#define SPI_BUS_STALL_TIMEOUT_MS 500
+
+static volatile uint32_t spi_bus_progress = 0;
+static uint32_t spi_bus_progress_seen     = 0;
+static uint32_t spi_bus_stalled_ticks     = 0;
+static uint16_t spi_bus_stall_last_tick   = 0;
+// Track in-flight transfers so a transfer cut off by stall recovery can be re-queued.
+static uint8_t const* oled_frame_in_flight = NULL;
+static bool cv_transfer_in_flight          = false;
+static uint32_t cv_word_in_flight          = 0;
+// How many times recovery has run since boot.
+volatile uint32_t spi_bus_stall_recoveries = 0;
+
+static inline void noteSpiBusProgress(void)
+{
+    spi_bus_progress++;
+}
+
+static inline uint32_t spiSaveAndDisableIRQ(void)
+{
+    uint32_t cpsr;
+    __asm__ volatile("mrs %0, cpsr\n\t"
+                     "cpsid i\n\t"
+                     : "=r"(cpsr)
+                     :
+                     : "memory");
+    return cpsr;
+}
+
+static inline void spiRestoreIRQ(uint32_t cpsr)
+{
+    __asm__ volatile("msr cpsr_c, %0\n\t" : : "r"(cpsr) : "memory");
+}
+
+static void recoverStalledSpiBus(void);
+static void checkSpiBusStall(void);
 
 void setupSPIInterrupts()
 {
@@ -51,10 +87,13 @@ uint16_t oledMessageTimeoutTime;
 // Call this before you routinely call uartFlushIfNotSending().
 void oledRoutine()
 {
+    checkSpiBusStall();
+
     if (oledPendingMessageToSend)
     {
         oledWaitingForMessage    = oledPendingMessageToSend; // We'll wait to hear back from the PIC.
         oledPendingMessageToSend = 0;
+        noteSpiBusProgress();
 sendMessageToPIC:
         oledMessageTimeoutTime = *TCNT[TIMER_SYSTEM_SLOW] + msToSlowTimerCount(50);
         bufferPICUart(oledWaitingForMessage);
@@ -80,9 +119,12 @@ void oledSelectingComplete()
     RSPI(SPI_CHANNEL_OLED_MAIN).SPBFCR.BYTE = 0b01100000;         // 0b00100000;
     // DMACn(OLED_SPI_DMA_CHANNEL).CHCFG_n = 0b00000000001000000000001001101000 | (OLED_SPI_DMA_CHANNEL & 7);
 
+    oled_frame_in_flight = spiTransferQueue[spiTransferQueueReadPos].dataAddress;
+    noteSpiBusProgress();
+
     int transferSize                   = (OLED_MAIN_HEIGHT_PIXELS >> 3) * OLED_MAIN_WIDTH_PIXELS;
     DMACn(OLED_SPI_DMA_CHANNEL).N0TB_n = transferSize; // TODO: only do this once?
-    uint32_t dataAddress               = (uint32_t)spiTransferQueue[spiTransferQueueReadPos].dataAddress;
+    uint32_t dataAddress               = (uint32_t)oled_frame_in_flight;
     DMACn(OLED_SPI_DMA_CHANNEL).N0SA_n = dataAddress;
     spiTransferQueueReadPos            = (spiTransferQueueReadPos + 1) & (SPI_TRANSFER_QUEUE_SIZE - 1);
     v7_dma_flush_range(dataAddress, dataAddress + transferSize);
@@ -103,7 +145,10 @@ void sendCVTransfer()
 
     RSPI(SPI_CHANNEL_OLED_MAIN).SPCR |= 1 << 7; // Receive interrupt enable
 
-    uint32_t message = (uint32_t)spiTransferQueue[spiTransferQueueReadPos].dataAddress;
+    uint32_t message      = (uint32_t)spiTransferQueue[spiTransferQueueReadPos].dataAddress;
+    cv_word_in_flight     = message;
+    cv_transfer_in_flight = true;
+    noteSpiBusProgress();
 
     spiTransferQueueReadPos =
         (spiTransferQueueReadPos + 1)
@@ -142,6 +187,8 @@ void sendSPITransferFromQueue()
 
 void oledTransferComplete(uint32_t int_sense)
 {
+    oled_frame_in_flight = NULL;
+    noteSpiBusProgress();
 
     // If anything else to send, and it's to the OLED again, then just go ahead.
     if (spiTransferQueueWritePos != spiTransferQueueReadPos
@@ -161,6 +208,8 @@ void cvSPITransferComplete(uint32_t sense)
 {
 
     RSPI(SPI_CHANNEL_OLED_MAIN).SPCR &= ~(1 << 7); // Receive interrupt disable
+    cv_transfer_in_flight = false;
+    noteSpiBusProgress();
 
     setOutputState(6, 1,
         true); // Deselect CV DAC. We do it here, nice and early, since we might be re-selecting it very soon in
@@ -198,6 +247,7 @@ void cvSPITransferComplete(uint32_t sense)
 
 void oledDeselectionComplete()
 {
+    noteSpiBusProgress();
     oledWaitingForMessage            = 256;
     spiTransferQueueCurrentlySending = false;
 
@@ -214,4 +264,83 @@ void oledLowLevelTimerCallback()
         oledSelectingComplete();
     else
         oledDeselectionComplete();
+}
+
+// Runs from oledRoutine(). Counts slow-timer ticks during which the bus is busy and nothing
+// has completed. Accumulating deltas stays correct across 16-bit timer wraps.
+static void checkSpiBusStall(void)
+{
+    uint16_t now            = *TCNT[TIMER_SYSTEM_SLOW];
+    uint16_t delta          = now - spi_bus_stall_last_tick;
+    spi_bus_stall_last_tick = now;
+
+    uint32_t progress = spi_bus_progress;
+    if (!spiTransferQueueCurrentlySending || progress != spi_bus_progress_seen)
+    {
+        spi_bus_progress_seen = progress;
+        spi_bus_stalled_ticks = 0;
+        return;
+    }
+
+    spi_bus_stalled_ticks += delta;
+    if (spi_bus_stalled_ticks < msToSlowTimerCount(SPI_BUS_STALL_TIMEOUT_MS))
+    {
+        return;
+    }
+    spi_bus_stalled_ticks = 0;
+
+    uint32_t cpsr = spiSaveAndDisableIRQ();
+    // Re-check under lock: a completion interrupt may have landed just now.
+    if (spiTransferQueueCurrentlySending && spi_bus_progress == spi_bus_progress_seen)
+    {
+        recoverStalledSpiBus();
+    }
+    spiRestoreIRQ(cpsr);
+}
+
+// Puts the shared OLED/CV SPI bus back into a known state after a stall, then restarts it with a
+// PIC DESELECT handshake. When that completes, oledDeselectionComplete() drains any queued items.
+// Called with IRQs masked.
+static void recoverStalledSpiBus(void)
+{
+    spi_bus_stall_recoveries++;
+
+    // Stop any OLED DMA and clear its TC flag so a late completion cannot advance the new state.
+    DMACn(OLED_SPI_DMA_CHANNEL).CHCTRL_n |= DMAC0_CHCTRL_n_CLREN | DMAC_CHCTRL_0S_SWRST | DMAC_CHCTRL_0S_CLRTC;
+    DMACn(OLED_SPI_DMA_CHANNEL).N0DA_n = (uint32_t)&RSPI(SPI_CHANNEL_OLED_MAIN).SPDR.BYTE.LL;
+
+    // Stop any CV transfer: disable receive interrupt, deselect DAC, reset RSPI TX/RX buffers.
+    RSPI(SPI_CHANNEL_OLED_MAIN).SPCR &= ~(1 << 7);
+    setOutputState(6, 1, true);
+    RSPI(SPI_CHANNEL_OLED_MAIN).SPBFCR.BYTE |= (1 << 7) | (1 << 6);
+
+    // Re-queue a CV word that never completed if there is room in the queue.
+    if (cv_transfer_in_flight)
+    {
+        uint8_t nextWritePos = (spiTransferQueueWritePos + 1) & (SPI_TRANSFER_QUEUE_SIZE - 1);
+        if (nextWritePos != spiTransferQueueReadPos)
+        {
+            spiTransferQueue[spiTransferQueueWritePos].destinationId = OLED_CODE_FOR_CV;
+            spiTransferQueue[spiTransferQueueWritePos].dataAddress   = (uint8_t const*)cv_word_in_flight;
+            spiTransferQueueWritePos                                 = nextWritePos;
+        }
+        cv_transfer_in_flight = false;
+    }
+
+    // Re-queue an OLED frame cut off mid-transfer unless another transfer is already queued.
+    if (oled_frame_in_flight != NULL && spiTransferQueueWritePos == spiTransferQueueReadPos)
+    {
+        spiTransferQueue[spiTransferQueueWritePos].destinationId = 0;
+        spiTransferQueue[spiTransferQueueWritePos].dataAddress   = oled_frame_in_flight;
+        spiTransferQueueWritePos                                 = (spiTransferQueueWritePos + 1) & (SPI_TRANSFER_QUEUE_SIZE - 1);
+    }
+    oled_frame_in_flight = NULL;
+
+    // Restart with a PIC DESELECT handshake; oledRoutine() sends it straight away.
+    oledWaitingForMessage            = 256;
+    oledPendingMessageToSend         = 249;
+    spiDestinationSendingTo          = 0;
+    spiTransferQueueCurrentlySending = true;
+    noteSpiBusProgress();
+    spi_bus_progress_seen = spi_bus_progress;
 }

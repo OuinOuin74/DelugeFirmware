@@ -166,12 +166,22 @@ void Arpeggiator::noteOn(ArpeggiatorSettings* settings, int32_t noteCode, int32_
 	}
 
 	if (noteExists) {
-		// If note exists already, do nothing if we are an arpeggiator, and if not, go to noteinserted to update
-		// midiChannel
+		// If note exists already, do nothing if we are an arpeggiator, and if not, send a preventive note-off for the
+		// previous instance before retriggering it so external MIDI/MPE devices don't get stuck notes.
 		if ((settings != nullptr) && settings->mode != ArpMode::OFF) {
 			return; // If we're an arpeggiator, return
 		}
 		else {
+			instruction->noteCodeOffPostArp = noteCode;
+			instruction->outputMIDIChannelOff = arpNote->outputMemberChannel;
+			arpNote->outputMemberChannel = MIDI_CHANNEL_NONE;
+			arpNoteAsPlayed->outputMemberChannel = MIDI_CHANNEL_NONE;
+			arpNote->velocity = velocity;
+			arpNoteAsPlayed->velocity = velocity;
+			for (int32_t m = 0; m < kNumExpressionDimensions; m++) {
+				arpNote->mpeValues[m] = mpeValues[m];
+				arpNoteAsPlayed->mpeValues[m] = mpeValues[m];
+			}
 			goto noteInserted;
 		}
 	}

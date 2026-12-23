@@ -1665,6 +1665,12 @@ Error InstrumentClip::changeInstrument(ModelStackWithTimelineCounter* modelStack
                                        InstrumentClip* favourClipForCloningParamManager, bool keepNoteRowsWithMIDIInput,
                                        bool giveMidiAssignmentsToNewInstrument) {
 
+	// A parameter chosen in the automation editor is the old output's, which another kind of output hasn't or reads as
+	// another: a CV clip has no patched parameters, and a MIDI clip's ids are CCs.
+	if (newInstrument->type != output->type) {
+		clearAutomationSelection();
+	}
+
 	bool shouldBackUpExpressionParamsToo = false;
 
 	// If switching to Kit

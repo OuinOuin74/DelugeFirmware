@@ -305,7 +305,12 @@ bool readButtonsAndPads() {
 			nextPadPressIsOn = USE_DEFAULT_VELOCITY;
 
 			ActionResult result;
-			if (Pad::isPad(util::to_underlying(value))) {
+			// Hold pad and button edges until a UI is open (e.g. during boot) so early presses aren't dispatched to a
+			// null currentUI.
+			if (getCurrentUI() == nullptr) {
+				result = ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+			}
+			else if (Pad::isPad(util::to_underlying(value))) {
 				auto p = Pad(util::to_underlying(value));
 				/* while this function takes an int32_t for velocity, 255 indicates to the downstream audition pad
 				 * function that it should use the default velocity for the instrument

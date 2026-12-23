@@ -1369,6 +1369,9 @@ bool ModControllableAudio::readParamTagFromFile(char const* tagName, ParamManage
 				                           readAutomationUpToPos);
 				storageManager.exitTag("trebleFrequency");
 			}
+			else {
+				storageManager.exitTag(tagName);
+			}
 		}
 		storageManager.exitTag("equalizer");
 	}

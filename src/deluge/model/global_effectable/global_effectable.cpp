@@ -983,6 +983,9 @@ bool GlobalEffectable::readParamTagFromFile(char const* tagName, ParamManagerFor
 				                           readAutomationUpToPos);
 				storageManager.exitTag("feedback");
 			}
+			else {
+				storageManager.exitTag(tagName);
+			}
 		}
 		storageManager.exitTag("delay");
 	}
@@ -1003,6 +1006,9 @@ bool GlobalEffectable::readParamTagFromFile(char const* tagName, ParamManagerFor
 				unpatchedParams->readParam(unpatchedParamsSummary, params::UNPATCHED_LPF_MORPH, readAutomationUpToPos);
 				storageManager.exitTag("morph");
 			}
+			else {
+				storageManager.exitTag(tagName);
+			}
 		}
 		storageManager.exitTag("lpf");
 	}
@@ -1022,6 +1028,9 @@ bool GlobalEffectable::readParamTagFromFile(char const* tagName, ParamManagerFor
 				// root level
 				unpatchedParams->readParam(unpatchedParamsSummary, params::UNPATCHED_HPF_MORPH, readAutomationUpToPos);
 				storageManager.exitTag("morph");
+			}
+			else {
+				storageManager.exitTag(tagName);
 			}
 		}
 		storageManager.exitTag("hpf");

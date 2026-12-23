@@ -360,14 +360,19 @@ char const* StorageManager::readNextTagOrAttributeName() {
 	switch (xmlArea) {
 
 	default:
-#if ALPHA_OR_BETA_VERSION
-		// Can happen with invalid files, though I'm implementing error checks whenever a user alerts me to a scenario.
-		// Fraser got this, Nov 2021.
-		FREEZE_WITH_ERROR("E365");
-#else
-		__builtin_unreachable();
-#endif
-		break;
+		// PAST_ATTRIBUTE_NAME / PAST_EQUALS_SIGN: the caller read an attribute name it didn't recognise and neither
+		// consumed its value nor called exitTag(). Skip the value, bring caller depth back in sync, and continue with
+		// the next attribute instead of freezing (E365) or hitting UB on release builds.
+		if (xmlArea == PAST_ATTRIBUTE_NAME || xmlArea == PAST_EQUALS_SIGN) {
+			D_PRINTLN("skipping unread attribute value");
+			exitTag();
+			if (xmlArea == IN_TAG_PAST_NAME) {
+				tagDepthStart = tagDepthFile;
+				goto inTagPastName;
+			}
+		}
+		// IN_ATTRIBUTE_NAME: the file ended part-way through an attribute name. Report no more contents.
+		return "";
 
 	case IN_ATTRIBUTE_VALUE: // Could have been left here during a char-at-a-time read
 		skipUntilChar(charAtEndOfValue);
@@ -375,6 +380,7 @@ char const* StorageManager::readNextTagOrAttributeName() {
 		// No break
 
 	case IN_TAG_PAST_NAME:
+inTagPastName:
 		toReturn = readNextAttributeName();
 		// If depth has changed, this means we met a /> and must get out
 		if (*toReturn || tagDepthFile != tagDepthStart) {

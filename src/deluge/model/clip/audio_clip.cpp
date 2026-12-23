@@ -702,36 +702,9 @@ justDontTimeStretch:
 			}
 		}
 	}
-
-	// Or if Clip won't loop at any point...
-	else {
-
-		// We want to do a fast release *before* the end, to finish right as the end is reached. So that any waveform
-		// after the end isn't heard.
-		// TODO: in an ideal world, would we only do this if there actually is some waveform "margin" after the end that
-		// we want to avoid hearing, and otherwise just do the release right at the end (does that already happen, I
-		// forgot?) It's perhaps a little bit surprising, but this even works and sounds perfect (you never hear any of
-		// the margin) when time-stretching is happening! Down to about half speed. Below that, you hear some of the
-		// margin.
-		if (((AudioOutput*)output)->envelope.state < EnvelopeStage::FAST_RELEASE) {
-
-			ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addNoteRow(0, NULL);
-
-			int32_t cutPos = modelStackWithNoteRow->getPosAtWhichPlaybackWillCut();
-			if (cutPos < 2147483647) {
-
-				int32_t ticksTilCut = cutPos - lastProcessedPos;
-				uint32_t loopTime =
-				    playbackHandler.getInternalTickTime(playbackHandler.lastSwungTickActioned + ticksTilCut);
-				int32_t timeTilLoop = loopTime - AudioEngine::audioSampleTimer;
-
-				if (timeTilLoop < 1024) {
-					((AudioOutput*)output)
-					    ->envelope.unconditionalRelease(EnvelopeStage::FAST_RELEASE, 8192); // Let's make it extra fast?
-				}
-			}
-		}
-	}
+	// If the Clip won't loop, there's deliberately no fade before the cut. If it stops, expectNoFurtherTicks() starts a
+	// short fast release at the cut, which AudioOutput keeps rendering after the Clip's gone inactive. And if another
+	// Clip takes over this Output at the cut, it starts straight away with no dip.
 
 	if (maySetupCache) {
 		maySetupCache = false;

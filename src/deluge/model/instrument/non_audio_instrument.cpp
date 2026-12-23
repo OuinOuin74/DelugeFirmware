@@ -80,6 +80,10 @@ void NonAudioInstrument::sendNote(ModelStackWithThreeMainThings* modelStack, boo
 		// Run everything by the Arp...
 		arpeggiator.noteOn(arpSettings, noteCodePreArp, velocity, &instruction, fromMIDIChannel, mpeValues);
 
+		if (instruction.noteCodeOffPostArp != ARP_NOTE_NONE) {
+			noteOffPostArp(instruction.noteCodeOffPostArp, instruction.outputMIDIChannelOff, kDefaultLiftValue);
+		}
+
 		if (instruction.noteCodeOnPostArp != ARP_NOTE_NONE) {
 			noteOnPostArp(instruction.noteCodeOnPostArp, instruction.arpNoteOn);
 		}

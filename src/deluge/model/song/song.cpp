@@ -1482,7 +1482,7 @@ weAreInArrangementEditorOrInClipInstance:
 		storageManager.writeOpeningTag("arrangementOnlyTracks");
 		for (int32_t c = 0; c < arrangementOnlyClips.getNumElements(); c++) {
 			Clip* clip = arrangementOnlyClips.getClipAtIndex(c);
-			if (!clip->output->clipHasInstance(clip)) {
+			if (clip->indexForSaving == Clip::kNotSaved) {
 				continue; // Get rid of any redundant Clips. There shouldn't be any, but occasionally they somehow
 				          // get left over.
 			}
@@ -5286,17 +5286,13 @@ gotAnInstrument: {}
 }
 
 void Song::setupClipIndexesForSaving() {
-
-	// For each Clip in session and arranger
-	ClipArray* clipArray = &sessionClips;
-traverseClips:
-	for (int32_t c = 0; c < clipArray->getNumElements(); c++) {
-		Clip* clip = clipArray->getClipAtIndex(c);
-		clip->indexForSaving = c;
+	for (int32_t c = 0; c < sessionClips.getNumElements(); c++) {
+		sessionClips.getClipAtIndex(c)->indexForSaving = c;
 	}
-	if (clipArray != &arrangementOnlyClips) {
-		clipArray = &arrangementOnlyClips;
-		goto traverseClips;
+	uint32_t arrangerOnlyIndex = 0;
+	for (int32_t c = 0; c < arrangementOnlyClips.getNumElements(); c++) {
+		Clip* clip = arrangementOnlyClips.getClipAtIndex(c);
+		clip->indexForSaving = clip->output->clipHasInstance(clip) ? arrangerOnlyIndex++ : Clip::kNotSaved;
 	}
 }
 

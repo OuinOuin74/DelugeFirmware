@@ -903,6 +903,9 @@ Error Sound::readTagFromFile(char const* tagName, ParamManagerForTimeline* param
 				range->sampleHolder.endMSec += storageManager.readTagOrAttributeValueInt();
 				storageManager.exitTag("endMilliseconds");
 			}
+			else {
+				storageManager.exitTag(tagName);
+			}
 		}
 		storageManager.exitTag("zone");
 	}
