@@ -40,11 +40,13 @@ private:
 		BasicFilterComponent hpfHPF1;
 		BasicFilterComponent hpfLPF1;
 		BasicFilterComponent hpfHPF3;
+		BasicFilterComponent dcBlocker; // only run with FM (morph)
 		uint32_t hpfLastWorkingValue;
 		void reset() {
 			hpfHPF1.reset();
 			hpfLPF1.reset();
 			hpfHPF3.reset();
+			dcBlocker.reset();
 		}
 	};
 	struct HpCoeffs {

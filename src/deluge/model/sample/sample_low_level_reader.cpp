@@ -19,6 +19,7 @@
 #pragma GCC target("fpu=neon")
 
 #include "model/sample/sample_low_level_reader.h"
+#include "dsp/sample_reading.h"
 #include "dsp/timestretch/time_stretcher.h"
 #include "hid/display/display.h"
 #include "io/debug/log.h"
@@ -1004,6 +1005,107 @@ void SampleLowLevelReader::jumpForwardZeroes(int32_t bufferSize, int32_t numChan
 #include "dsp/interpolation/interpolate_linear.h"
 }
 
+#if defined(__ARM_NEON)
+namespace {
+namespace sample_reading = deluge::dsp::sample_reading;
+
+constexpr int32_t kMaxFramesInterpolatedAtOnce = 64;
+
+template <int32_t byteDepth_, int32_t channels_, int32_t channelsOut_, bool reversed_>
+struct SampleReadFormat {
+	static constexpr int32_t byteDepth = byteDepth_;
+	static constexpr int32_t channels = channels_;
+	static constexpr int32_t channelsOut = channelsOut_;
+	static constexpr bool reversed = reversed_;
+};
+
+template <int32_t byteDepth, int32_t channels, int32_t channelsOut, typename Body>
+[[gnu::always_inline]] inline void withSampleDirection(int32_t jumpAmount, Body& body) {
+	if (jumpAmount > 0) {
+		body(SampleReadFormat<byteDepth, channels, channelsOut, false>{});
+	}
+	else {
+		body(SampleReadFormat<byteDepth, channels, channelsOut, true>{});
+	}
+}
+
+template <int32_t byteDepth, typename Body>
+[[gnu::always_inline]] inline bool withSampleChannels(int32_t numChannels, int32_t numChannelsOut, int32_t jumpAmount,
+                                                      Body& body) {
+	if (numChannels == 1) {
+		if (numChannelsOut != 1) {
+			return false;
+		}
+		withSampleDirection<byteDepth, 1, 1>(jumpAmount, body);
+	}
+	else if (numChannelsOut == 1) {
+		withSampleDirection<byteDepth, 2, 1>(jumpAmount, body);
+	}
+	else {
+		withSampleDirection<byteDepth, 2, 2>(jumpAmount, body);
+	}
+	return true;
+}
+
+template <typename Body>
+[[gnu::always_inline]] inline bool withSampleFormat(int32_t byteDepth, int32_t numChannels, int32_t numChannelsOut,
+                                                    int32_t jumpAmount, Body body) {
+	switch (byteDepth) {
+	case 2:
+		return withSampleChannels<2>(numChannels, numChannelsOut, jumpAmount, body);
+	case 3:
+		return withSampleChannels<3>(numChannels, numChannelsOut, jumpAmount, body);
+	case 4:
+		return withSampleChannels<4>(numChannels, numChannelsOut, jumpAmount, body);
+	default:
+		return false;
+	}
+}
+} // namespace
+#endif // defined(__ARM_NEON)
+
+[[gnu::noinline]] bool SampleLowLevelReader::readSamplesSinc(int32_t** oscBufferPos, int32_t numSamples,
+                                                             int32_t byteDepth, int32_t jumpAmount, int32_t numChannels,
+                                                             int32_t numChannelsAfterCondensing, int32_t phaseIncrement,
+                                                             int32_t* amplitude, int32_t amplitudeIncrement,
+                                                             char** cacheWritePos, bool* doneAnySamplesYet,
+                                                             int32_t whichKernel) {
+#if defined(__ARM_NEON)
+	if (clusters[0] == nullptr || static_cast<uint32_t>(phaseIncrement) >= (kInterpolationMaxNumSamples << 24)) {
+		return false;
+	}
+	bool jumpFirst = *doneAnySamplesYet;
+	sample_reading::ResampleState state{currentPlayPos, oscPos};
+	bool done = withSampleFormat(
+	    byteDepth, numChannels, numChannelsAfterCondensing, jumpAmount,
+	    [&](auto format) __attribute__((always_inline)) {
+		    while (numSamples > 0) {
+			    alignas(16) int32_t results[(kMaxFramesInterpolatedAtOnce + 3) * format.channels];
+			    int32_t frames = sample_reading::readSinc<format.byteDepth, format.channels, format.reversed>(
+			        state, interpolationBuffer, results, std::min(numSamples, kMaxFramesInterpolatedAtOnce),
+			        static_cast<uint32_t>(phaseIncrement), jumpFirst, whichKernel);
+			    if (cacheWritePos != nullptr) {
+				    *cacheWritePos = sample_reading::writeToCache(*cacheWritePos, results, frames * format.channels);
+			    }
+			    sample_reading::addResults<format.channels, format.channelsOut>(results, *oscBufferPos, frames,
+			                                                                    *amplitude, amplitudeIncrement);
+			    *amplitude += amplitudeIncrement * frames;
+			    *oscBufferPos += frames * format.channelsOut;
+			    numSamples -= frames;
+			    jumpFirst = true;
+		    }
+	    });
+	if (done) {
+		currentPlayPos = state.pos;
+		oscPos = state.phase;
+		*doneAnySamplesYet = true;
+	}
+	return done;
+#else
+	return false;
+#endif
+}
+
 // This stuff is in its own function here rather than in Voice because for some reason it's faster
 void SampleLowLevelReader::readSamplesResampled(int32_t** __restrict__ oscBufferPos, int32_t numSamplesTotal,
                                                 Sample* sample, int32_t jumpAmount, int32_t numChannels,
@@ -1017,6 +1119,13 @@ void SampleLowLevelReader::readSamplesResampled(int32_t** __restrict__ oscBuffer
 	uint32_t const bitMask = sample->bitMask;
 	int32_t const byteDepth = sample->byteDepth;
 
+	if (interpolationBufferSize > 2
+	    && readSamplesSinc(oscBufferPos, numSamplesTotal, byteDepth, jumpAmount, numChannels,
+	                       numChannelsAfterCondensing, phaseIncrement, amplitude, amplitudeIncrement,
+	                       writingCache ? cacheWritePos : nullptr, doneAnySamplesYet, whichKernel)) {
+		return;
+	}
+
 	int32_t* __restrict__ oscBufferPosNow = *oscBufferPos;
 	int32_t amplitudeNow = *amplitude;
 
@@ -1027,7 +1136,7 @@ void SampleLowLevelReader::readSamplesResampled(int32_t** __restrict__ oscBuffer
 	bool const stillGotActualData = clusters[0];
 	bool const condenseToMono = (numChannels == 2 && numChannelsAfterCondensing == 1);
 
-	// Windowed sinc interpolation
+	// Windowed sinc interpolation (fallback for 8-bit, zero tail when clusters[0] == nullptr, or >16x speed)
 	if (interpolationBufferSize > 2) {
 
 		char* __restrict__ currentPlayPosNow = currentPlayPos + 2;
@@ -1198,6 +1307,20 @@ void SampleLowLevelReader::readSamplesNative(int32_t** __restrict__ bufferPos, i
                                              int32_t amplitudeIncrement, TimeStretcher* timeStretcher,
                                              bool bufferingToTimeStretcher) {
 
+#if defined(__ARM_NEON)
+	bool done =
+	    withSampleFormat(sample->byteDepth, numChannels, numChannelsAfterCondensing, jumpAmount, [&](auto format) {
+		    currentPlayPos =
+		        sample_reading::readNative<format.byteDepth, format.channels, format.channelsOut, format.reversed>(
+		            currentPlayPos, *bufferPos, numSamplesTotal, *amplitude, amplitudeIncrement);
+	    });
+	if (done) {
+		*amplitude += amplitudeIncrement * numSamplesTotal;
+		*bufferPos += numSamplesTotal * numChannelsAfterCondensing;
+		return;
+	}
+#endif
+
 	char* __restrict__ currentPlayPosNow = currentPlayPos;
 	int32_t* __restrict__ bufferPosNow = *bufferPos;
 	int32_t const* const bufferEndNow = bufferPosNow + numSamplesTotal * numChannelsAfterCondensing;
@@ -1207,27 +1330,6 @@ void SampleLowLevelReader::readSamplesNative(int32_t** __restrict__ bufferPos, i
 	int32_t amplitudeNow = *amplitude;
 
 	if (numChannels == 1) {
-#if defined(__ARM_NEON)
-		// Fast NEON path for forward 16-bit mono samples (4 samples per iteration)
-		if (byteDepth == 2 && jumpAmount == 2 && numSamplesTotal >= 4) {
-			const int16_t* __restrict__ src16 = (const int16_t*)(currentPlayPosNow + 2);
-			int32x4_t vAmp = {amplitudeNow + amplitudeIncrement, amplitudeNow + amplitudeIncrement * 2,
-			                  amplitudeNow + amplitudeIncrement * 3, amplitudeNow + amplitudeIncrement * 4};
-			const int32x4_t vAmpStep = vdupq_n_s32(amplitudeIncrement * 4);
-			while (bufferPosNow + 4 <= bufferEndNow) {
-				int16x4_t s16 = vld1_s16(src16);
-				int32x4_t s32 = vshll_n_s16(s16, 16);
-				int32x4_t existing = vld1q_s32(bufferPosNow);
-				int32x4_t scaled = vshrq_n_s32(vqrdmulhq_s32(s32, vAmp), 1);
-				vst1q_s32(bufferPosNow, vaddq_s32(existing, scaled));
-				vAmp = vaddq_s32(vAmp, vAmpStep);
-				amplitudeNow += amplitudeIncrement * 4;
-				src16 += 4;
-				bufferPosNow += 4;
-			}
-			currentPlayPosNow = (char*)src16 - 2;
-		}
-#endif
 		while (bufferPosNow != bufferEndNow) {
 			int32_t sampleReadL = (*(int32_t*)currentPlayPosNow) & bitMask;
 			currentPlayPosNow += jumpAmount;
@@ -1237,27 +1339,6 @@ void SampleLowLevelReader::readSamplesNative(int32_t** __restrict__ bufferPos, i
 		}
 	}
 	else if (numChannelsAfterCondensing == 2) {
-#if defined(__ARM_NEON)
-		// Fast NEON path for forward 16-bit stereo samples (2 stereo frames = 4 int32s per iteration)
-		if (byteDepth == 2 && jumpAmount == 4 && numSamplesTotal >= 2) {
-			const int16_t* __restrict__ src16 = (const int16_t*)(currentPlayPosNow + 2);
-			int32x4_t vAmp = {amplitudeNow + amplitudeIncrement, amplitudeNow + amplitudeIncrement,
-			                  amplitudeNow + amplitudeIncrement * 2, amplitudeNow + amplitudeIncrement * 2};
-			const int32x4_t vAmpStep = vdupq_n_s32(amplitudeIncrement * 2);
-			while (bufferPosNow + 4 <= bufferEndNow) {
-				int16x4_t s16 = vld1_s16(src16);
-				int32x4_t s32 = vshll_n_s16(s16, 16);
-				int32x4_t existing = vld1q_s32(bufferPosNow);
-				int32x4_t scaled = vshrq_n_s32(vqrdmulhq_s32(s32, vAmp), 1);
-				vst1q_s32(bufferPosNow, vaddq_s32(existing, scaled));
-				vAmp = vaddq_s32(vAmp, vAmpStep);
-				amplitudeNow += amplitudeIncrement * 2;
-				src16 += 4;
-				bufferPosNow += 4;
-			}
-			currentPlayPosNow = (char*)src16 - 2;
-		}
-#endif
 		while (bufferPosNow != bufferEndNow) {
 			int32_t sampleReadL = (*(int32_t*)currentPlayPosNow) & bitMask;
 			int32_t sampleReadR = (*(int32_t*)(currentPlayPosNow + byteDepth)) & bitMask;

@@ -29,6 +29,8 @@
 #include "storage/cluster/cluster.h"
 #include "storage/flash_storage.h"
 #include "storage/multi_range/multisample_range.h"
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <new>
@@ -169,8 +171,31 @@ void Sample::markAsUnloadable() {
 	}
 }
 
+namespace {
+// Longer samples than this (~4 s mono, ~2 s stereo) are only cached once requested a second time.
+constexpr uint32_t kMaxBytesToCacheOnFirstUse = 512 * 1024;
+
+std::array<uint32_t, 128> cacheRequestsTurnedDown{};
+size_t nextCacheRequestTurnedDown = 0;
+
+bool wasRequestedBefore(Sample const* sample, uint32_t const (&keyWords)[4]) {
+	uint32_t hash = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(sample));
+	for (uint32_t word : keyWords) {
+		uint32_t mixed = (hash ^ word) * 0x9E3779B1u;
+		hash = (mixed << 15) | (mixed >> 17);
+	}
+	if (std::find(cacheRequestsTurnedDown.begin(), cacheRequestsTurnedDown.end(), hash)
+	    != cacheRequestsTurnedDown.end()) {
+		return true;
+	}
+	cacheRequestsTurnedDown[nextCacheRequestTurnedDown] = hash;
+	nextCacheRequestTurnedDown = (nextCacheRequestTurnedDown + 1) % cacheRequestsTurnedDown.size();
+	return false;
+}
+} // namespace
+
 SampleCache* Sample::getOrCreateCache(SampleHolder* sampleHolder, int32_t phaseIncrement, int32_t timeStretchRatio,
-                                      bool reversed, bool mayCreate, bool* created) {
+                                      bool reversed, bool mayCreate, bool loops, bool underLoad, bool* created) {
 
 	int32_t skipSamplesAtStart;
 	if (!reversed) {
@@ -219,6 +244,12 @@ SampleCache* Sample::getOrCreateCache(SampleHolder* sampleHolder, int32_t phaseI
 
 	if (lengthInBytesCached >= (32 << 20)) {
 		return NULL; // If cache would be more than 32MB, assume that it wouldn't be very useful to cache it
+	}
+
+	// A cache only pays off if it gets played back again; wait for the second request for long or under-load one-shots.
+	if (!loops && (underLoad || lengthInBytesCached > kMaxBytesToCacheOnFirstUse)
+	    && !wasRequestedBefore(this, keyWords)) {
+		return NULL;
 	}
 
 	int32_t numClusters = ((lengthInBytesCached - 1) >> audioFileManager.clusterSizeMagnitude) + 1;

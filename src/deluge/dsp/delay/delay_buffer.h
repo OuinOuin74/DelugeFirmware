@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 
 class StereoSample;
 
@@ -71,6 +72,17 @@ public:
 		current_->r = 0;
 		return moveOn();
 	}
+
+	/// Resampling block read: clears what it moves past and interpolates into output. Returns whether it wrapped.
+	bool clearAndReadResampled(std::span<StereoSample> output);
+
+	struct BlockWriteResult {
+		int32_t samplesMovedOn; // In samples of this buffer
+		bool wrapped;
+	};
+
+	/// Resampling block write: spreads each input sample as a triangle into the buffer using NEON.
+	BlockWriteResult writeResampledBlock(std::span<const StereoSample> input, bool clearing);
 
 	inline bool moveOn() {
 		++current_;
@@ -271,6 +283,9 @@ private:
 	};
 
 	void setupResample();
+
+	/// How many of the next numSamples samples can be advanced over without moving on by more than maxMove. Errs low.
+	[[nodiscard]] size_t samplesWithinMove(size_t numSamples, ptrdiff_t maxMove) const;
 
 	uint32_t native_rate_ = 0;
 

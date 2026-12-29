@@ -96,10 +96,13 @@ void HpLadderFilter::doFilterStereoLoop(q31_t* __restrict__ startSample, q31_t* 
 		int32x2_t memHPF1 = {l.hpfHPF1.memory, r.hpfHPF1.memory};
 		int32x2_t memLPF1 = {l.hpfLPF1.memory, r.hpfLPF1.memory};
 		int32x2_t memHPF3 = {l.hpfHPF3.memory, r.hpfHPF3.memory};
+		int32x2_t memDC = {l.dcBlocker.memory, r.dcBlocker.memory};
 
 		const int32x2_t vFc = vdup_n_s32(fixedFc);
 		const int32x2_t vMorph = vdup_n_s32(c.morph);
-		const int32x2_t vLowerLimit = vdup_n_s32(-(ONE_Q31 >> 8));
+		// FM cannot take cutoff below 0 or the one-pole stages become unstable and run off to a huge DC offset.
+		const int32x2_t vLowerLimit = vdup_n_s32(0);
+		const int32x2_t vDcBlockerFc = vdup_n_s32(1530000); // tan(pi * 10Hz / 44100Hz), q31
 		const int32x2_t vHpf3Fb = vdup_n_s32(c.hpfHPF3Feedback);
 		const int32x2_t vLpf1Fb = vdup_n_s32(c.hpfLPF1Feedback);
 		const int32x2_t vDivTotal = vdup_n_s32(c.divideByTotalMoveability);
@@ -140,6 +143,15 @@ void HpLadderFilter::doFilterStereoLoop(q31_t* __restrict__ startSample, q31_t* 
 
 			// Normalization: multiply_32x32_rshift32_rounded(a, hpfDivideByProcessedResonance) << 7
 			int32x2_t vOut = vshl_n_s32(vqrdmulh_s32(vA, vDivRes), 6);
+
+			// Remove asymmetric DC offset produced by one-sided FM opening of the cutoff.
+			if constexpr (HasMorph) {
+				int32x2_t aDc = vqrdmulh_s32(vsub_s32(vOut, memDC), vDcBlockerFc);
+				int32x2_t bDc = vadd_s32(aDc, memDC);
+				memDC = vadd_s32(bDc, aDc);
+				vOut = vsub_s32(vOut, bDc);
+			}
+
 			vst1_s32(currentSample, vOut);
 			currentSample += 2;
 		} while (currentSample < endSample);
@@ -150,6 +162,10 @@ void HpLadderFilter::doFilterStereoLoop(q31_t* __restrict__ startSample, q31_t* 
 		r.hpfLPF1.memory = vget_lane_s32(memLPF1, 1);
 		l.hpfHPF3.memory = vget_lane_s32(memHPF3, 0);
 		r.hpfHPF3.memory = vget_lane_s32(memHPF3, 1);
+		if constexpr (HasMorph) {
+			l.dcBlocker.memory = vget_lane_s32(memDC, 0);
+			r.dcBlocker.memory = vget_lane_s32(memDC, 1);
+		}
 		l.hpfLastWorkingValue = (uint32_t)lshiftAndSaturate<2>(vget_lane_s32(lastA, 0)) + 2147483648u;
 		r.hpfLastWorkingValue = (uint32_t)lshiftAndSaturate<2>(vget_lane_s32(lastA, 1)) + 2147483648u;
 		return;
@@ -174,7 +190,7 @@ void HpLadderFilter::doFilterStereoLoop(q31_t* __restrict__ startSample, q31_t* 
 }
 
 [[gnu::hot]] void HpLadderFilter::doFilter(q31_t* __restrict__ startSample, q31_t* endSample, int32_t sampleIncrement) {
-	constexpr q31_t lower_limit = -(ONE_Q31 >> 8);
+	constexpr q31_t lower_limit = 0;
 	const q31_t fixedFc = std::max(fc, lower_limit);
 	const bool hasMorph = (morph_ != 0);
 
@@ -205,7 +221,7 @@ void HpLadderFilter::doFilterStereoLoop(q31_t* __restrict__ startSample, q31_t* 
 }
 // filter an interleaved stereo buffer
 [[gnu::hot]] void HpLadderFilter::doFilterStereo(q31_t* __restrict__ startSample, q31_t* endSample) {
-	constexpr q31_t lower_limit = -(ONE_Q31 >> 8);
+	constexpr q31_t lower_limit = 0;
 	const q31_t fixedFc = std::max(fc, lower_limit);
 	const bool hasMorph = (morph_ != 0);
 
@@ -237,11 +253,11 @@ void HpLadderFilter::doFilterStereoLoop(q31_t* __restrict__ startSample, q31_t* 
 template <int SaturationMode, bool HasMorph>
 [[gnu::always_inline]] inline q31_t HpLadderFilter::doHPF(q31_t input, HPLadderState& state, q31_t fixedFc,
                                                           q31_t& lastA, const HpCoeffs& c) {
-	// inputs are only 16 bit so this is pretty small
-	// this limit was found experimentally as about the lowest fc can get without sounding broken
+	// The FM can't take the cutoff below 0. A negative cutoff makes the one-pole stages unstable and they grow away
+	// from their input instead of following it.
 	q31_t temp_fc = fixedFc;
 	if constexpr (HasMorph) {
-		constexpr q31_t lower_limit = -(ONE_Q31 >> 8);
+		constexpr q31_t lower_limit = 0;
 		temp_fc = std::max(multiply_accumulate_32x32_rshift32_rounded(c.fc, input << 4, c.morph), lower_limit);
 	}
 
@@ -267,6 +283,13 @@ template <int SaturationMode, bool HasMorph>
 
 	// Normalization
 	a = multiply_32x32_rshift32_rounded(a, c.hpfDivideByProcessedResonance) << (8 - 1);
+
+	// The FM opens the cutoff on one half of the wave only, so the stages follow that half's peaks and the output sits
+	// off centre by about as much. Take that out with a fixed 10 Hz highpass well below the audible range.
+	if constexpr (HasMorph) {
+		constexpr q31_t dc_blocker_fc = 1530000; // tan(pi * 10Hz / 44100Hz), q31
+		a -= state.dcBlocker.doFilter(a, dc_blocker_fc);
+	}
 
 	return a;
 }

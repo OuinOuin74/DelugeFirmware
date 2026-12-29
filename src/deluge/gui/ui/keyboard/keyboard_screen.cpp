@@ -369,22 +369,26 @@ void KeyboardScreen::updateActiveNotes() {
 
 void KeyboardScreen::noteOff(ModelStack& modelStack, Instrument& activeInstrument, bool clipIsActiveOnInstrument,
                              int32_t note) {
-	NoteRow* noteRow = (static_cast<InstrumentClip*>(activeInstrument.activeClip))->getNoteRowForYNote(note);
-	if (noteRow) {
-		if (noteRow->soundingStatus == STATUS_SEQUENCED_NOTE) {
-			return; // Note was activated by sequence
-		}
-	}
-
 	if (activeInstrument.type == OutputType::KIT) {
 		unscrolledPadAudition(0, note, false);
-	}
-	else {
-		(static_cast<MelodicInstrument*>(&activeInstrument))->endAuditioningForNote(&modelStack, note);
+		return;
 	}
 
-	// Recording - this only works *if* the Clip that we're viewing right now is the Instrument's activeClip
-	if (activeInstrument.type != OutputType::KIT && clipIsActiveOnInstrument && playbackHandler.shouldRecordNotesNow()
+	auto* melodic_instrument = static_cast<MelodicInstrument*>(&activeInstrument);
+
+	// Leave a note alone if only the sequence is playing it. One that's still auditioned must be released even if the
+	// sequence has it too, or its row would stay marked as auditioned and ignore its notes.
+	NoteRow* note_row = activeInstrument.activeClip
+	                        ? static_cast<InstrumentClip*>(activeInstrument.activeClip)->getNoteRowForYNote(note)
+	                        : nullptr;
+	if (note_row && note_row->soundingStatus == STATUS_SEQUENCED_NOTE && !melodic_instrument->isNoteAuditioning(note)) {
+		return;
+	}
+
+	// Recording - this only works *if* the Clip that we're viewing right now is the Instrument's activeClip. The
+	// release is recorded before the note stops sounding, as from the clip view or MIDI input: a note held round the
+	// loop to its start becomes a drone, which keeps sounding.
+	if (clipIsActiveOnInstrument && playbackHandler.shouldRecordNotesNow()
 	    && currentSong->isClipActive(getCurrentClip())) {
 		ModelStackWithTimelineCounter* modelStackWithTimelineCounter = modelStack.addTimelineCounter(getCurrentClip());
 		ModelStackWithNoteRow* modelStackWithNoteRow =
@@ -393,6 +397,8 @@ void KeyboardScreen::noteOff(ModelStack& modelStack, Instrument& activeInstrumen
 			getCurrentInstrumentClip()->recordNoteOff(modelStackWithNoteRow);
 		}
 	}
+
+	melodic_instrument->endAuditioningForNote(&modelStack, note);
 }
 
 ActionResult KeyboardScreen::buttonAction(deluge::hid::Button b, bool on, bool inCardRoutine) {

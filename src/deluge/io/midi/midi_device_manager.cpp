@@ -458,32 +458,6 @@ void writeDevicesToFile() {
 	}
 	anyChangesToSave = false;
 
-	// First, see if it's even worth writing anything
-	if (dinMIDIPorts.worthWritingToFile()) {
-		goto worthIt;
-	}
-	if (upstreamUSBMIDIDevice_port1.worthWritingToFile()) {
-		goto worthIt;
-	}
-	if (upstreamUSBMIDIDevice_port2.worthWritingToFile()) {
-		goto worthIt;
-	}
-	if (loopbackMidi.worthWritingToFile()) {
-		goto worthIt;
-	}
-
-	for (int32_t d = 0; d < hostedMIDIDevices.getNumElements(); d++) {
-		MIDIDeviceUSBHosted* device = (MIDIDeviceUSBHosted*)hostedMIDIDevices.getElement(d);
-		if (device->worthWritingToFile()) {
-			goto worthIt;
-		}
-	}
-
-	// If still here, nothing worth writing. Delete the file if there was one.
-	f_unlink("MIDIDevices.XML"); // May give error, but no real consequence from that.
-	return;
-
-worthIt:
 	Error error = storageManager.createXMLFile("MIDIDevices.XML", true);
 	if (error != Error::NONE) {
 		return;
@@ -496,18 +470,13 @@ worthIt:
 	storageManager.writeEarliestCompatibleFirmwareVersion("4.0.0");
 	storageManager.writeOpeningTagEnd();
 
-	if (dinMIDIPorts.worthWritingToFile()) {
-		dinMIDIPorts.writeToFile("dinPorts");
-	}
-	if (upstreamUSBMIDIDevice_port1.worthWritingToFile()) {
-		upstreamUSBMIDIDevice_port1.writeToFile("upstreamUSBDevice");
-	}
-	if (upstreamUSBMIDIDevice_port2.worthWritingToFile()) {
-		upstreamUSBMIDIDevice_port2.writeToFile("upstreamUSBDevice2");
-	}
-	if (loopbackMidi.worthWritingToFile()) {
-		loopbackMidi.writeToFile("loopbackMidi");
-	}
+	// The built-in ports are always written, because their defaults aren't all the ones worthWritingToFile() compares
+	// against.
+	dinMIDIPorts.writeToFile("dinPorts");
+	upstreamUSBMIDIDevice_port1.writeToFile("upstreamUSBDevice");
+	upstreamUSBMIDIDevice_port2.writeToFile("upstreamUSBDevice2");
+	upstreamUSBMIDIDevice_port3.writeToFile("upstreamUSBDevice3");
+	loopbackMidi.writeToFile("loopbackMidi");
 
 	for (int32_t d = 0; d < hostedMIDIDevices.getNumElements(); d++) {
 		MIDIDeviceUSBHosted* device = (MIDIDeviceUSBHosted*)hostedMIDIDevices.getElement(d);

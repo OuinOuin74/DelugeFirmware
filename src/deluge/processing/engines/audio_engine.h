@@ -190,6 +190,11 @@ extern int32_t cpuDireness;
 extern InputMonitoringMode inputMonitoringMode;
 extern bool audioRoutineLocked;
 extern uint8_t numHopsEndedThisRoutineCall;
+
+/// Whether one more VoiceSample may start writing a repitched cache while CPU load has other voices on linear interp.
+bool mayStartCacheWriteUnderLoad();
+/// To be called by a VoiceSample each render that it writes a cache under load. False means it must stop writing.
+bool claimCacheWriteUnderLoad();
 extern SideChain reverbSidechain;
 extern uint32_t timeThereWasLastSomeReverb;
 extern VoiceVector activeVoices;

@@ -19,8 +19,14 @@
 #include "dsp/stereo_sample.h"
 #include "mem_functions.h"
 #include "memory/memory_allocator_interface.h"
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <optional>
+#include <utility>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 // Returns error status
 Error DelayBuffer::init(uint32_t rate, uint32_t failIfThisSize, bool includeExtraSpace) {
@@ -188,4 +194,252 @@ void DelayBuffer::setupForRender(int32_t rate) {
 	    .rateMultiple = rateMultiple,
 	    .writeSizeAdjustment = writeSizeAdjustment,
 	};
+}
+
+size_t DelayBuffer::samplesWithinMove(size_t numSamples, ptrdiff_t maxMove) const {
+	// One of the moves is kept back for the fraction of a sample we're already part way through.
+	if (maxMove < 2) {
+		return 0;
+	}
+	uint32_t spinRate = resample_config_->actualSpinRate;
+	if (spinRate == 0 || (((uint64_t)spinRate * numSamples) >> 24) < (uint32_t)maxMove) {
+		return numSamples;
+	}
+	// Keep one more back for float rounding.
+	return std::min<size_t>(numSamples, (size_t)((float)(maxMove - 2) * (float)kMaxSampleValue / (float)spinRate));
+}
+
+bool DelayBuffer::clearAndReadResampled(std::span<StereoSample> output) {
+	bool wrapped = false;
+	const uint32_t spinRate = resample_config_->actualSpinRate;
+	StereoSample* out = output.data();
+	StereoSample* const outEnd = out + output.size();
+
+	while (out != outEnd) {
+		// Both samples being interpolated (pos and pos + 1) must lie strictly before end_.
+		size_t numSamples = samplesWithinMove(outEnd - out, end_ - 2 - current_);
+
+		// Near the wrap: one careful scalar sample.
+		if (numSamples == 0) {
+			int32_t strength2 = advance([&] { wrapped = clearAndMoveOn() || wrapped; });
+			int32_t strength1 = 65536 - strength2;
+			const StereoSample* next = (current_ + 1 == end_) ? start_ : current_ + 1;
+			out->l = (multiply_32x32_rshift32(current_->l, strength1 << 14)
+			          + multiply_32x32_rshift32(next->l, strength2 << 14))
+			         << 2;
+			out->r = (multiply_32x32_rshift32(current_->r, strength1 << 14)
+			          + multiply_32x32_rshift32(next->r, strength2 << 14))
+			         << 2;
+			out++;
+			continue;
+		}
+
+		StereoSample* pos = current_;
+		uint32_t phase = longPos & (kMaxSampleValue - 1);
+#if defined(__ARM_NEON)
+		// vqrdmulhq_s32 doubles its product, so shift strengths by 13 instead of 14.
+		const int32x2_t one = vdup_n_s32(65536 << 13);
+		for (StereoSample* const runEnd = out + numSamples; out != runEnd; out++) {
+			phase += spinRate;
+			pos += phase >> 24;
+			phase &= kMaxSampleValue - 1;
+
+			int32x2_t s2 = vdup_n_s32(static_cast<int32_t>((phase >> 8) << 13));
+			int32x2_t s1 = vsub_s32(one, s2);
+			int32x4_t strengths = vcombine_s32(s1, s2);
+			int32x4_t products = vqrdmulhq_s32(vld1q_s32(&pos->l), strengths);
+			int32x2_t mixed = vshl_n_s32(vadd_s32(vget_low_s32(products), vget_high_s32(products)), 2);
+			vst1_s32(&out->l, mixed);
+		}
+#else
+		for (StereoSample* const runEnd = out + numSamples; out != runEnd; out++) {
+			phase += spinRate;
+			pos += phase >> 24;
+			phase &= kMaxSampleValue - 1;
+
+			int32_t s2 = static_cast<int32_t>(phase >> 8);
+			int32_t s1 = 65536 - s2;
+			out->l = (multiply_32x32_rshift32(pos[0].l, s1 << 14) + multiply_32x32_rshift32(pos[1].l, s2 << 14)) << 2;
+			out->r = (multiply_32x32_rshift32(pos[0].r, s1 << 14) + multiply_32x32_rshift32(pos[1].r, s2 << 14)) << 2;
+		}
+#endif
+
+		// Reading only ever looks forwards, so everything moved past can be cleared in one go.
+		std::fill(current_, pos, StereoSample{0, 0});
+		current_ = pos;
+		longPos = phase;
+		lastShortPos = 0;
+	}
+	return wrapped;
+}
+
+#if defined(__ARM_NEON)
+namespace {
+
+struct DelayTriangle {
+	int32_t height;
+	int32_t slope;
+};
+
+template <bool fast>
+[[gnu::always_inline]] inline int32x2_t delayTriangleWeights(int32x2_t tapPositions, int32x2_t fraction,
+                                                             int32x2_t height, int32x2_t slope) {
+	int32x2_t distance = vabd_s32(tapPositions, fraction);
+	int32x2_t zero = vdup_n_s32(0);
+	if constexpr (fast) {
+		return vmax_s32(vmls_s32(height, vshr_n_s32(distance, 4), slope), zero);
+	}
+	else {
+		return vmul_s32(vshr_n_s32(vmax_s32(vsub_s32(height, distance), zero), 2), slope);
+	}
+}
+
+template <bool fast>
+[[gnu::always_inline]] inline uint32_t writeDelayTriangles(std::span<const StereoSample> input, StereoSample* writePos,
+                                                           uint32_t phase, uint32_t spinRate, DelayTriangle triangle,
+                                                           int32x2_t const* tapPositions, auto numPairs) {
+	const int32x2_t height = vdup_n_s32(triangle.height);
+	const int32x2_t slope = vdup_n_s32(triangle.slope);
+
+	auto writePair = [&](int32_t* tap, int32x2_t positions, int32x2_t fraction, int32x4_t sample)
+	                     __attribute__((always_inline)) {
+		int32x2_t weights = delayTriangleWeights<fast>(positions, fraction, height, slope);
+		int32x4_t stereoWeights = vcombine_s32(vdup_lane_s32(weights, 0), vdup_lane_s32(weights, 1));
+		int32x4_t cur = vld1q_s32(tap);
+		vst1q_s32(tap, vaddq_s32(cur, vqrdmulhq_s32(sample, stereoWeights)));
+	};
+
+	for (const StereoSample& in : input) {
+		phase += spinRate;
+		writePos += phase >> 24;
+		phase &= kMaxSampleValue - 1;
+
+		int32x2_t fraction = vdup_n_s32(static_cast<int32_t>(phase >> 8));
+		int32x2_t frame = vld1_s32(&in.l);
+		int32x4_t sample = vcombine_s32(frame, frame);
+
+		if constexpr (requires { decltype(numPairs)::value; }) {
+			[&]<size_t... pair>(std::index_sequence<pair...>) {
+				(writePair(&writePos[2 * pair].l, tapPositions[pair], fraction, sample), ...);
+			}(std::make_index_sequence<decltype(numPairs)::value>{});
+		}
+		else {
+			for (int32_t pair = 0; pair < numPairs; pair++) {
+				writePair(&writePos[2 * pair].l, tapPositions[pair], fraction, sample);
+			}
+		}
+	}
+	return phase;
+}
+
+} // namespace
+#endif // defined(__ARM_NEON)
+
+DelayBuffer::BlockWriteResult DelayBuffer::writeResampledBlock(std::span<const StereoSample> input, bool clearing) {
+	BlockWriteResult result{0, false};
+#if defined(__ARM_NEON)
+	const uint32_t spinRate = resample_config_->actualSpinRate;
+	const bool fast = spinRate >= kMaxSampleValue;
+	// Beyond 8x spinRate the triangle width is clamped but slope isn't, so fall back to scalar writeResampled().
+	constexpr uint32_t kMaxSpinRate = kMaxSampleValue * 8;
+	const bool canUseBlocks = spinRate < kMaxSpinRate;
+
+	DelayTriangle triangle{};
+	int32_t tapsLeft = 1;
+	int32_t tapsRight = 2;
+	constexpr size_t kMaxPairs = 16;
+	std::array<int32x2_t, kMaxPairs> tapPositions{};
+	int32_t numPairs = 0;
+
+	if (canUseBlocks) {
+		if (fast) {
+			uint32_t halfWidth = resample_config_->spinRateForSpedUpWriting >> 8;
+			tapsLeft = static_cast<int32_t>(halfWidth >> 16);
+			tapsRight = static_cast<int32_t>((halfWidth + 65535u) >> 16);
+			triangle = {static_cast<int32_t>((0xFFFFFFFFu >> 4) << 2),
+			            static_cast<int32_t>(resample_config_->divideByRate << 2)};
+		}
+		else {
+			triangle = {static_cast<int32_t>(resample_config_->rateMultiple),
+			            static_cast<int32_t>(resample_config_->writeSizeAdjustment << 1)};
+		}
+		numPairs = (tapsLeft + 1 + tapsRight + 1) >> 1;
+		tapsRight = numPairs * 2 - 1 - tapsLeft; // Last pair may include one trailing zero-weight tap
+		for (int32_t pair = 0; pair < numPairs; pair++) {
+			int32_t position = (pair * 2 - tapsLeft) * 65536;
+			int32_t pairPos[2] = {position, position + 65536};
+			tapPositions[pair] = vld1_s32(pairPos);
+		}
+	}
+
+	while (!input.empty()) {
+		size_t numSamples = 0;
+		StereoSample* writePos = current_ - delaySpaceBetweenReadAndWrite;
+		if (canUseBlocks) {
+			// Entire block must stay strictly inside [start_, end_) for both current_ (clearing) and writePos taps.
+			ptrdiff_t maxMove = end_ - 1 - current_;
+			if (writePos < start_) {
+				writePos += sizeIncludingExtra;
+			}
+			maxMove = std::min(maxMove, end_ - 1 - tapsRight - writePos);
+			if (clearing && writePos >= current_) {
+				// For ultra-short buffers (< 40 samples) after wrap, avoid clearing ahead into our own write taps.
+				maxMove = std::min(maxMove, writePos - tapsLeft - current_);
+			}
+			if (writePos - tapsLeft >= start_) {
+				numSamples = samplesWithinMove(input.size(), maxMove);
+			}
+		}
+
+		// Near buffer wrap or above 8x: one careful scalar sample.
+		if (numSamples == 0) {
+			int32_t strength2 = advance([&] {
+				result.wrapped = (clearing ? clearAndMoveOn() : moveOn()) || result.wrapped;
+				result.samplesMovedOn++;
+			});
+			writeResampled(input.front(), 65536 - strength2, strength2);
+			input = input.subspan(1);
+			continue;
+		}
+
+		uint32_t phase = longPos & (kMaxSampleValue - 1);
+		int32_t moved = static_cast<int32_t>((phase + (uint64_t)spinRate * numSamples) >> 24);
+		// Writes trail behind current_ by delaySpaceBetweenReadAndWrite (20 > max tapsRight 16),
+		// so clearing [current_, current_ + moved) first is exact.
+		if (clearing) {
+			std::fill(current_, current_ + moved, StereoSample{0, 0});
+		}
+
+		auto write = [&](auto isFast, auto pairs) {
+			longPos = writeDelayTriangles<decltype(isFast)::value>(input.first(numSamples), writePos - tapsLeft, phase,
+			                                                       spinRate, triangle, tapPositions.data(), pairs);
+		};
+		if (!fast) {
+			write(std::false_type{}, std::integral_constant<int32_t, 2>{});
+		}
+		else if (numPairs == 3) { // Up to 1.5x
+			write(std::true_type{}, std::integral_constant<int32_t, 3>{});
+		}
+		else if (numPairs == 4) { // Up to 2x
+			write(std::true_type{}, std::integral_constant<int32_t, 4>{});
+		}
+		else {
+			write(std::true_type{}, numPairs);
+		}
+
+		lastShortPos = 0;
+		current_ += moved;
+		result.samplesMovedOn += moved;
+		input = input.subspan(numSamples);
+	}
+#else
+	for (const StereoSample& sample : input) {
+		int32_t strength2 = advance([&] {
+			result.wrapped = (clearing ? clearAndMoveOn() : moveOn()) || result.wrapped;
+			result.samplesMovedOn++;
+		});
+		writeResampled(sample, 65536 - strength2, strength2);
+	}
+#endif
+	return result;
 }

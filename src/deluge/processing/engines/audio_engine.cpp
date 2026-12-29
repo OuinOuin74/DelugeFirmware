@@ -170,6 +170,24 @@ InputMonitoringMode inputMonitoringMode = InputMonitoringMode::SMART;
 bool routineBeenCalled;
 uint8_t numHopsEndedThisRoutineCall;
 
+// Writing a repitched cache costs a few times what linear interpolation does, but only once; after that the cached
+// sample is cheaper than either. Under CPU load, cap concurrent cache writes to 4 per render window.
+constexpr uint8_t kMaxCacheWritesUnderLoad = 4;
+uint8_t numCacheWritesThisRender = 0;
+uint8_t numCacheWritesLastRender = 0;
+
+bool mayStartCacheWriteUnderLoad() {
+	return std::max(numCacheWritesThisRender, numCacheWritesLastRender) < kMaxCacheWritesUnderLoad;
+}
+
+bool claimCacheWriteUnderLoad() {
+	if (numCacheWritesThisRender >= kMaxCacheWritesUnderLoad) {
+		return false;
+	}
+	numCacheWritesThisRender++;
+	return true;
+}
+
 VoiceVector activeVoices{};
 
 LiveInputBuffer* liveInputBuffers[3];
@@ -729,6 +747,8 @@ startAgain:
 		sizeLastSideChainHit = sideChainHitPending;
 	}
 
+	numCacheWritesLastRender = numCacheWritesThisRender;
+	numCacheWritesThisRender = 0;
 	numHopsEndedThisRoutineCall = 0;
 
 	// Render audio for song (VFP/NEON context is now preserved in irq_handler/fiq_handler,
